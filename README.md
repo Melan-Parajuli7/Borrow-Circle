@@ -92,7 +92,6 @@ Students often need items like calculators, textbooks, lab equipment, or sports 
    flutter pub get
    flutter run
    ```
-
 ---
 
 ## License

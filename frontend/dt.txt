@@ -1,0 +1,75 @@
+00:00 +0: loading D:/Melan College Files/L5 Sem 2/Mobile Application/BorrowCircle/frontend/test/dark_theme_test.dart
+00:00 +0: AppTheme palettes light scheme keeps white cards on the grey page
+00:00 +1: AppTheme palettes dark scheme flips the surfaces and the text
+00:00 +2: AppTheme palettes dark scheme keeps the brand teal as the accent
+00:00 +3: AppTheme palettes scaffold background follows the page surface in both themes
+00:00 +4: AppTheme palettes the card surface sits above the page in dark mode
+00:00 +5: AppTheme palettes no dark token is pure white except the on-* text slots
+00:00 +6: button + input themes come from the scheme elevated button uses onPrimary, never hardcoded white
+00:00 +7: button + input themes come from the scheme dark inputs fill with the dark surface
+00:00 +8: button + input themes come from the scheme light inputs fill with white and the light border
+00:00 +9: widgets follow the active appearance AppCard paints the token the theme provides
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════
+The following TestFailure was thrown running a test:
+Expected: Color:<Color(alpha: 1.0000, red: 0.0431, green: 0.0980, blue: 0.0863, colorSpace:
+ColorSpace.sRGB)>
+  Actual: Color:<Color(alpha: 1.0000, red: 1.0000, green: 1.0000, blue: 1.0000, colorSpace:
+ColorSpace.sRGB)>
+
+When the exception was thrown, this was the stack:
+#4      main.<anonymous closure>.<anonymous closure> (file:///D:/Melan%20College%20Files/L5%20Sem%202/Mobile%20Application/BorrowCircle/frontend/test/dark_theme_test.dart:171:7)
+<asynchronous suspension>
+#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)
+<asynchronous suspension>
+#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1953:5)
+<asynchronous suspension>
+<asynchronous suspension>
+(elided one frame from package:stack_trace)
+
+This was caught by the test expectation on the following line:
+  file:///D:/Melan%20College%20Files/L5%20Sem%202/Mobile%20Application/BorrowCircle/frontend/test/dark_theme_test.dart line 171
+The test description was:
+  AppCard paints the token the theme provides
+════════════════════════════════════════════════════════════════════════════════════════════════════
+00:18 +9 -1: widgets follow the active appearance AppCard paints the token the theme provides [E]
+  Test failed. See exception logs above.
+  The test description was: AppCard paints the token the theme provides
+  
+00:18 +9 -1: widgets follow the active appearance PillTag text follows the appearance
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞════════════════════════════════════════════════════
+The following TestFailure was thrown running a test:
+Expected: Color:<Color(alpha: 1.0000, red: 0.1765, green: 0.8314, blue: 0.7490, colorSpace:
+ColorSpace.sRGB)>
+  Actual: Color:<Color(alpha: 1.0000, red: 0.0588, green: 0.4627, blue: 0.4314, colorSpace:
+ColorSpace.sRGB)>
+PillTag on the dark page
+
+When the exception was thrown, this was the stack:
+#4      main.<anonymous closure>.<anonymous closure> (file:///D:/Melan%20College%20Files/L5%20Sem%202/Mobile%20Application/BorrowCircle/frontend/test/dark_theme_test.dart:192:7)
+<asynchronous suspension>
+#5      testWidgets.<anonymous closure>.<anonymous closure> (package:flutter_test/src/widget_tester.dart:192:15)
+<asynchronous suspension>
+#6      TestWidgetsFlutterBinding._runTestBody (package:flutter_test/src/binding.dart:1953:5)
+<asynchronous suspension>
+<asynchronous suspension>
+(elided one frame from package:stack_trace)
+
+This was caught by the test expectation on the following line:
+  file:///D:/Melan%20College%20Files/L5%20Sem%202/Mobile%20Application/BorrowCircle/frontend/test/dark_theme_test.dart line 192
+The test description was:
+  PillTag text follows the appearance
+════════════════════════════════════════════════════════════════════════════════════════════════════
+00:21 +9 -2: widgets follow the active appearance PillTag text follows the appearance [E]
+  Test failed. See exception logs above.
+  The test description was: PillTag text follows the appearance
+  
+00:21 +9 -2: widgets follow the active appearance SegmentedTabs renders its labels in both themes
+00:23 +10 -2: widgets follow the active appearance ScreenHeader text uses onSurface in dark mode
+00:23 +11 -2: widgets follow the active appearance ScreenHeader text uses textDark in light mode
+00:24 +12 -2: payment widgets are theme aware MoneyRow renders and follows onSurface
+00:25 +13 -2: payment widgets are theme aware PaymentMethodSelector shows all three methods
+00:28 +14 -2: Some tests failed.
+
+Failing tests:
+  D:/Melan College Files/L5 Sem 2/Mobile Application/BorrowCircle/frontend/test/dark_theme_test.dart: widgets follow the active appearance AppCard paints the token the theme provides
+  D:/Melan College Files/L5 Sem 2/Mobile Application/BorrowCircle/frontend/test/dark_theme_test.dart: widgets follow the active appearance PillTag text follows the appearance

@@ -9,7 +9,12 @@ export default function Header({ onMenuToggle }) {
   const { user, logout } = useAuth();
 
   return (
-    <header className={styles.header}>
+    <header
+      className={styles.header}
+      // Keep the menu button and the account block below the status bar /
+      // notch. Inline as well as in CSS so it survives a stylesheet hiccup.
+      style={{ paddingTop: "calc(var(--spacing-sm) + env(safe-area-inset-top, 0px))" }}
+    >
       <button
         type="button"
         className={styles["header-menu"]}

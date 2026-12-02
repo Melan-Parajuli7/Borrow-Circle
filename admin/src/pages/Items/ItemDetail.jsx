@@ -32,8 +32,10 @@ export default function ItemDetail() {
       setFeedback({ type: "success", text: "Item deleted" });
       navigate("/items");
     } catch (err) {
+      // Keep the dialog open with the reason inside it: the backend refuses
+      // items with loan history, and the admin should be able to read that
+      // and act on it without hunting for a banner at the top of the page.
       setFeedback({ type: "error", text: errorMessage(err) });
-      setConfirmOpen(false);
     } finally {
       setBusy(false);
     }
@@ -132,12 +134,20 @@ export default function ItemDetail() {
         loading={busy}
         confirmLabel="Delete"
         onConfirm={onDelete}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => {
+          setConfirmOpen(false);
+          setFeedback(null);
+        }}
       >
         <p>
           “{item.title}” will be removed together with its borrow requests.
           Items with loan history cannot be deleted.
         </p>
+        {feedback?.type === "error" && (
+          <div className="alert alert-error" style={{ marginTop: "var(--spacing-md)" }}>
+            {feedback.text}
+          </div>
+        )}
       </Modal>
     </div>
   );

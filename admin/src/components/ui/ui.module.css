@@ -16,12 +16,12 @@
 }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-sm { padding: 6px var(--spacing-sm); font-size: var(--font-size-xs); }
-.btn-primary { background: var(--color-primary); color: #fff; }
+.btn-primary { background: var(--color-btn-primary-bg); color: var(--color-btn-primary-fg); }
 .btn-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
 .btn-secondary { background: var(--color-primary-light); color: var(--color-primary); }
 .btn-secondary:hover:not(:disabled) { background: var(--color-primary-light-active); }
-.btn-danger { background: var(--color-error); color: #fff; }
-.btn-danger:hover:not(:disabled) { background: #b91c1c; }
+.btn-danger { background: var(--color-danger-bg); color: var(--color-btn-primary-fg); }
+.btn-danger:hover:not(:disabled) { background: var(--color-danger-bg-hover); }
 .btn-ghost { background: transparent; color: var(--color-text-grey); border-color: var(--color-border); }
 .btn-ghost:hover:not(:disabled) { background: var(--color-surface); color: var(--color-text-dark); }
 
@@ -49,6 +49,14 @@
   width: 100%;
 }
 .field-control-with-action { padding-right: 40px; }
+/* the reply box: the same control, just taller and wrapping */
+.field-control-multiline {
+  min-height: 60px;
+  padding: var(--spacing-sm);
+  resize: vertical;
+  line-height: 1.5;
+}
+.field-control-multiline:focus { outline-offset: -2px; }
 .field-control:focus {
   outline: 2px solid var(--color-primary-light-active);
   border-color: var(--color-primary);
@@ -232,11 +240,15 @@
 }
 
 /* ---- Alert banner ---- */
-.alert {
+/* Pages write these as plain global class names ("alert alert-error") instead
+   of styles.alert, so they have to be exported globally like
+   :global(.center-screen) in the layout — otherwise the banner (including the
+   backend's delete-refusal message) shows up completely unstyled. */
+:global(.alert) {
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
   border: 1px solid transparent;
 }
-.alert-error { background: var(--color-error-light); color: var(--color-error); border-color: var(--color-error); }
-.alert-success { background: var(--color-success-light); color: var(--color-success); border-color: var(--color-success); }
+:global(.alert-error) { background: var(--color-error-light); color: var(--color-error); border-color: var(--color-error); }
+:global(.alert-success) { background: var(--color-success-light); color: var(--color-success); border-color: var(--color-success); }

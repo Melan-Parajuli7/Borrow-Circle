@@ -11,6 +11,11 @@ const REQUEST_SELECT = `
   to_char(br.end_date,   'YYYY-MM-DD') AS end_date,
   br.status, br.message, br.created_at, br.updated_at,
   i.title AS item_title, i.image_url AS item_image, i.owner_id,
+  COALESCE(i.item_value, 0)::float8 AS item_value,
+  COALESCE(i.deposit_amount, 0)::float8 AS deposit_amount,
+  COALESCE(i.per_day_charge, 0)::float8 AS per_day_charge,
+  COALESCE(i.insurance_amount, 0)::float8 AS insurance_amount,
+  i.insurance_type,
   req.full_name AS requester_name, req.avatar AS requester_avatar,
   own.full_name AS owner_name
 `;
@@ -25,7 +30,13 @@ const REQUEST_FROM = `
 // small item lookup so this module doesn't depends on the items model
 const findItem = async (itemId) => {
   const { rows } = await pool.query(
-    "SELECT id, title, owner_id , is_available FROM items WHERE id = $1",
+    `SELECT id, title, owner_id , is_available,
+            COALESCE(item_value, 0)::float8 AS item_value,
+            COALESCE(deposit_amount, 0)::float8 AS deposit_amount,
+            COALESCE(per_day_charge, 0)::float8 AS per_day_charge,
+            COALESCE(insurance_amount, 0)::float8 AS insurance_amount,
+            insurance_type
+       FROM items WHERE id = $1`,
     [itemId],
   );
   return rows[0];

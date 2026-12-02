@@ -12,6 +12,9 @@ const REQUEST_STATUSES = ["pending", "approved", "rejected", "cancelled"];
 const LOAN_STATUSES = ["active", "overdue", "returned"];
 const LOAN_STAGES = ["awaiting_handover", "on_loan", "overdue", "returned"];
 
+// Mirrors the DB check on messages.text
+const MAX_MESSAGE_TEXT = 5000;
+
 // ---- helpers (same shape as the other services) ----
 
 const parseId = (value, label = "id") => {
@@ -259,6 +262,26 @@ const getSupportChatMessages = async (id, actor, query) => {
   return paginated("messages")(result, p);
 };
 
+// An admin answering a "Help / Contact admin" thread. Reuses the same
+// Chat model the user-facing chat uses, so both sides of the thread look
+// identical no matter which app wrote the message.
+const sendSupportMessage = async (id, actor, body = {}) => {
+  const conversationId = parseId(id, "conversation id");
+  if (!(await Chat.isSupportConversation(conversationId)))
+    throw new AppError("Support chat not found", 404);
+
+  const text = String(body?.text ?? "").trim();
+  if (!text) throw new AppError("Message cannot be empty", 400);
+  if (text.length > MAX_MESSAGE_TEXT)
+    throw new AppError(
+      `Message cannot exceed ${MAX_MESSAGE_TEXT} characters`,
+      400,
+    );
+
+  const message = await Chat.createMessage(conversationId, actor.id, text);
+  return message;
+};
+
 module.exports = {
   getDashboardStats,
   getUsers,
@@ -276,4 +299,5 @@ module.exports = {
   deleteReview,
   getSupportChats,
   getSupportChatMessages,
+  sendSupportMessage,
 };

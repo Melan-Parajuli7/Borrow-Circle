@@ -61,8 +61,10 @@ export default function UserDetail() {
       await deleteUser(id);
       navigate("/users");
     } catch (err) {
+      // Keep the dialog open with the reason inside it: the backend refuses
+      // accounts with loan history, and that explanation is much more useful
+      // next to the confirm button than in a banner at the top of the page.
       setFeedback({ type: "error", text: errorMessage(err) });
-      setConfirmOpen(false);
     } finally {
       setBusy(false);
     }
@@ -193,13 +195,21 @@ export default function UserDetail() {
         loading={busy}
         confirmLabel="Delete"
         onConfirm={onDelete}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => {
+          setConfirmOpen(false);
+          setFeedback(null);
+        }}
       >
         <p>
           {user.full_name} ({user.email}) will be removed together with their
           items, requests, reviews and conversations. Users with loan history
           cannot be deleted.
         </p>
+        {feedback?.type === "error" && (
+          <div className="alert alert-error" style={{ marginTop: "var(--spacing-md)" }}>
+            {feedback.text}
+          </div>
+        )}
       </Modal>
     </div>
   );

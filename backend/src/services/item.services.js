@@ -3,6 +3,8 @@ const Item = require("../models/items.model");
 const AppError = require("../utils/appError");
 
 const CONDITIONS = ["new", "like_new", "good", "fair", "poor"];
+// How the lister's insurance amount is applied to a loan.
+const INSURANCE_TYPES = ["per_loan", "per_day", "per_week"];
 
 // multipart/form-data sends everything as strings, so "true" must become true
 const toBool = (v) => {
@@ -12,6 +14,49 @@ const toBool = (v) => {
 
 const clean = (v) =>
   v === undefined || v === null ? undefined : String(v).trim();
+
+// What the item is worth. Drives the deposit (20%) and the insurance (5%/week),
+// so it must be a plain, positive amount.
+const parseValue = (v) => {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0)
+    throw new AppError("Item value must be a number of 0 or more", 400);
+  if (n > 9999999.99)
+    throw new AppError("Item value looks too large", 400);
+  return Math.round(n * 100) / 100;
+};
+
+// A price the lister sets (deposit, per-day charge, insurance). Same shape as
+// parseValue; kept as its own helper so the error message names the field.
+const parsePrice = (v, label) => {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0)
+    throw new AppError(`${label} must be a number of 0 or more`, 400);
+  if (n > 9999999.99)
+    throw new AppError(`${label} looks too large`, 400);
+  return Math.round(n * 100) / 100;
+};
+
+const parseInsuranceType = (v) => {
+  if (v === undefined || v === null || v === "") return undefined;
+  const type = String(v).trim().toLowerCase();
+  if (!INSURANCE_TYPES.includes(type))
+    throw new AppError(
+      `Insurance type must be one of: ${INSURANCE_TYPES.join(", ")}`,
+      400,
+    );
+  return type;
+};
+
+// The four prices a lister sets when they list an item.
+const parsePricing = (body) => ({
+  deposit_amount: parsePrice(body.deposit_amount, "Deposit amount"),
+  per_day_charge: parsePrice(body.per_day_charge, "Per-day charge"),
+  insurance_amount: parsePrice(body.insurance_amount, "Insurance amount"),
+  insurance_type: parseInsuranceType(body.insurance_type),
+});
 
 // Validates fields that were provided. Used by both create and update.
 const validate = (d) => {
@@ -42,6 +87,8 @@ const createItem = async (user, body, imageUrl) => {
     condition: clean(body.condition) || "good",
     is_group_item: toBool(body.is_group_item) ?? false,
     group_name: clean(body.group_name) || null,
+    item_value: parseValue(body.item_value),
+    ...parsePricing(body),
   };
   if (!data.title) throw new AppError("Title is required", 400);
   validate(data);
@@ -50,6 +97,8 @@ const createItem = async (user, body, imageUrl) => {
     throw new AppError("Group name is required for group items", 400);
   if (!data.is_group_item) data.group_name = null;
 
+  // Anything the lister left out stays 0 / 'per_loan', which the loan service
+  // reads as "free of this charge" (with the legacy rate as fallback).
   return Item.create({
     ...data,
     image_url: imageUrl || null,
@@ -85,6 +134,14 @@ const updateItem = async (id, user, body, newImageUrl) => {
   const existing = await getItem(id);
   assertCanModify(existing, user);
 
+  // A live loan owns the availability flag: it is switched back on by the
+  // return transaction, not by hand while the item is still out.
+  if (toBool(body.is_available) === true && (await Item.hasActiveLoan(id)))
+    throw new AppError(
+      "This item is on loan; it becomes available when the return is confirmed",
+      409,
+    );
+
   const data = {
     title: clean(body.title),
     description: clean(body.description),
@@ -93,6 +150,8 @@ const updateItem = async (id, user, body, newImageUrl) => {
     is_group_item: toBool(body.is_group_item),
     group_name: clean(body.group_name),
     is_available: toBool(body.is_available),
+    item_value: parseValue(body.item_value),
+    ...parsePricing(body),
   };
   validate(data);
 

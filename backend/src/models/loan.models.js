@@ -6,6 +6,17 @@ const LOAN_SELECT = `
     to_char(l.start_date , 'YYYY-MM-DD') AS start_date,
     to_char(l.end_date, 'YYYY-MM-DD') AS end_date,
     l.status , l.handed_over_at , l.returned_at , l.created_at , l.updated_at,
+    l.deposit_amount::float8 AS deposit_amount,
+    l.insurance_amount::float8 AS insurance_amount,
+    l.per_day_charge::float8 AS per_day_charge,
+    l.rental_days,
+    l.rental_total::float8 AS rental_total,
+    l.rental_paid , l.rental_paid_at , l.rental_method , l.rental_reference,
+    l.deposit_paid , l.insurance_paid , l.deposit_refunded,
+    l.deposit_paid_at , l.insurance_paid_at , l.deposit_refunded_at,
+    l.deposit_method , l.insurance_method ,
+    l.deposit_reference , l.insurance_reference , l.refund_reference,
+    COALESCE(i.item_value, 0)::float8 AS item_value,
     CASE
         WHEN l.returned_at IS NOT NULL THEN 'returned'
         WHEN l.handed_over_at IS NULL THEN 'awaiting_handover'
@@ -61,6 +72,27 @@ const findRequest = async (id) => {
   return rows[0];
 };
 
+// Same request, plus everything the charges quote needs: the loan dates, what
+// the item is worth and the PRICES the lister set (deposit, per-day charge,
+// insurance amount + how the insurance is applied).
+const findRequestForCharges = async (id) => {
+  const { rows } = await pool.query(
+    `SELECT br.id , br.status, br.requester_id, br.item_id , i.owner_id ,
+            to_char(br.start_date , 'YYYY-MM-DD') AS start_date,
+            to_char(br.end_date , 'YYYY-MM-DD') AS end_date,
+            COALESCE(i.item_value, 0)::float8 AS item_value,
+            COALESCE(i.deposit_amount, 0)::float8 AS deposit_amount,
+            COALESCE(i.per_day_charge, 0)::float8 AS per_day_charge,
+            COALESCE(i.insurance_amount, 0)::float8 AS insurance_amount,
+            i.insurance_type
+            FROM borrow_requests br
+            JOIN items i ON i.id = br.item_id
+            WHERE br.id = $1`,
+    [id],
+  );
+  return rows[0];
+};
+
 const findByRequestId = async (requestId) => {
   const { rows } = await pool.query(
     "SELECT id FROM loans WHERE request_id = $1",
@@ -79,16 +111,44 @@ const findById = async (id) => {
 };
 // Copies item, poeple and dates Straight from the apporved request in ONE statement.
 // The Where re-checks status = 'approved', so it cant be bypassed by a race.
+// The charges are passed in (never recomputed here) because the borrower has
+// already seen them at approval time: the loan freezes those numbers.
 
-const createFromRequest = async (requestId, code) => {
+const createFromRequest = async (requestId, code, charges = {}) => {
+  const {
+    depositAmount = 0,
+    insuranceAmount = 0,
+    perDayCharge = 0,
+    rentalDays = 0,
+    rentalTotal = 0,
+  } = charges;
   const { rows } = await pool.query(
-    `INSERT INTO loans (request_id, item_id, borrower_id, owner_id, start_date, end_date, handover_code)
-        SELECT br.id , br.item_id, br.requester_id, i.owner_id, br.start_date, br.end_date , $2
+    `INSERT INTO loans (request_id, item_id, borrower_id, owner_id, start_date, end_date, handover_code,
+                        deposit_amount, insurance_amount,
+                        per_day_charge, rental_days, rental_total)
+        SELECT br.id , br.item_id, br.requester_id, i.owner_id, br.start_date, br.end_date , $2, $3, $4,
+               $5, $6, $7
         FROM borrow_requests br
         JOIN items i on i.id = br.item_id
         WHERE br.id = $1 AND br.status = 'approved'
         RETURNING id`,
-    [requestId, code],
+    [requestId, code, depositAmount, insuranceAmount, perDayCharge, rentalDays, rentalTotal],
+  );
+  return rows[0] ? findById(rows[0].id) : undefined;
+};
+
+// Deposit / insurance amounts can be re-sent with the loan, so the owner can
+// adjust them (or the request dates changed) before the borrower pays.
+const setCharges = async (loanId, charges = {}) => {
+  const { depositAmount, insuranceAmount } = charges;
+  const { rows } = await pool.query(
+    `UPDATE loans
+        SET deposit_amount   = COALESCE($2, deposit_amount),
+            insurance_amount = COALESCE($3, insurance_amount),
+            updated_at = NOW()
+      WHERE id = $1
+      RETURNING id`,
+    [loanId, depositAmount ?? null, insuranceAmount ?? null],
   );
   return rows[0] ? findById(rows[0].id) : undefined;
 };
@@ -196,31 +256,129 @@ const markHandedOver = (loanId) =>
     return true;
   });
 
-// Return : Loan is closed AND the item becomes available again, together
-const markReturned = (loanId) =>
+// Return : Loan is closed AND the item becomes available again, together.
+// A paid deposit is released in the SAME transaction, so the money and the
+// item can never disagree about whether the loan is finished.
+const markReturned = (loanId, refundReference = null) =>
   withTransaction(async (client) => {
     const { rows } = await client.query(
       `UPDATE loans SET status = 'returned', returned_at = NOW()
        WHERE id = $1 AND handed_over_at IS NOT NULL AND returned_at IS NULL
-       RETURNING item_id`,
+       RETURNING item_id, deposit_amount, deposit_paid, deposit_refunded`,
       [loanId]
     );
-    if (!rows[0]) return false;
+    if (!rows[0]) return { returned: false, refunded: false, refundedAmount: 0 };
 
-    await client.query("UPDATE items SET is_available = TRUE WHERE id = $1", [rows[0].item_id]);
+    const loan = rows[0];
+    const refunded =
+      loan.deposit_paid === true && loan.deposit_refunded !== true;
+
+    if (refunded) {
+      await client.query(
+        `UPDATE loans
+            SET deposit_refunded = TRUE,
+                deposit_refunded_at = NOW(),
+                refund_reference = $2,
+                updated_at = NOW()
+          WHERE id = $1`,
+        [loanId, refundReference],
+      );
+    }
+
+    await client.query("UPDATE items SET is_available = TRUE WHERE id = $1", [loan.item_id]);
+    return {
+      returned: true,
+      refunded,
+      refundedAmount: refunded ? Number(loan.deposit_amount) : 0,
+    };
+  });
+
+// ---- payments (mock gateway: the app records the intent, the state flips) ----
+
+// The rental charge is the per-day part of the loan: it can be paid once the
+// deposit is secured, and it does not depend on the insurance.
+const markRentalPaid = (loanId, method, reference) =>
+  withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE loans
+          SET rental_paid = TRUE,
+              rental_paid_at = NOW(),
+              rental_method = $2,
+              rental_reference = $3,
+              updated_at = NOW()
+        WHERE id = $1 AND rental_paid = FALSE AND rental_total > 0
+        RETURNING id`,
+      [loanId, method ?? null, reference ?? null],
+    );
+    if (!rows[0]) return false;
     return true;
+  });
+
+const markDepositPaid = (loanId, method, reference) =>
+  withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE loans
+          SET deposit_paid = TRUE,
+              deposit_paid_at = NOW(),
+              deposit_method = $2,
+              deposit_reference = $3,
+              updated_at = NOW()
+        WHERE id = $1 AND deposit_paid = FALSE
+        RETURNING id`,
+      [loanId, method ?? null, reference ?? null],
+    );
+    if (!rows[0]) return false;
+    return true;
+  });
+
+const markInsurancePaid = (loanId, method, reference) =>
+  withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE loans
+          SET insurance_paid = TRUE,
+              insurance_paid_at = NOW(),
+              insurance_method = $2,
+              insurance_reference = $3,
+              updated_at = NOW()
+        WHERE id = $1 AND insurance_paid = FALSE
+        RETURNING id`,
+      [loanId, method ?? null, reference ?? null],
+    );
+    if (!rows[0]) return false;
+    return true;
+  });
+
+const markDepositRefunded = (loanId, reference) =>
+  withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE loans
+          SET deposit_refunded = TRUE,
+              deposit_refunded_at = NOW(),
+              refund_reference = $2,
+              updated_at = NOW()
+        WHERE id = $1 AND deposit_paid = TRUE AND deposit_refunded = FALSE
+        RETURNING id, deposit_amount`,
+      [loanId, reference ?? null],
+    );
+    return rows[0] ? { refundedAmount: Number(rows[0].deposit_amount) } : null;
   });
 
 module.exports = {
     markOverdue,
     findRequest,
+    findRequestForCharges,
     findByRequestId,
     findById,
     createFromRequest,
+    setCharges,
     itemIsOnLoan,
     findByBorrower,
     findByOwner,
     findAll,
     markHandedOver,
-    markReturned
+    markReturned,
+    markDepositPaid,
+    markInsurancePaid,
+    markRentalPaid,
+    markDepositRefunded
 }

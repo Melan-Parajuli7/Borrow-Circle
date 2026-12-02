@@ -12,6 +12,9 @@ router.get("/my", ctrl.getMyRequests);
 router.get("/incoming", ctrl.getIncomingRequests);
 router.get("/:id" , ctrl.getRequest);
 
+// Deposit / insurance preview (before any loan exists)
+router.get("/:id/charges", ctrl.getRequestCharges);
+
 router.patch("/:id/approve" , ctrl.approveRequest);
 router.patch("/:id/reject", ctrl.rejectRequest);
 router.patch("/:id/cancel", ctrl.cancelRequest);  // only the requester can cancel their request 

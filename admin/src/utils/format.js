@@ -42,6 +42,17 @@ export const timeAgo = (value) => {
 export const formatNumber = (value) =>
   new Intl.NumberFormat().format(Number(value) || 0);
 
+// Money for the deposit / insurance columns. DECIMAL(10,2) comes back from the
+// API as a number, so it only has to be formatted.
+export const formatMoney = (value) => {
+  const amount = Number(value) || 0;
+  const fixed = amount.toFixed(2);
+  return `Rs ${fixed.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
+};
+
+// Yes / no for the boolean payment flags.
+export const formatPaid = (value) => (value ? "paid" : "unpaid");
+
 export const truncate = (text, max = 60) => {
   if (!text) return "";
   return text.length > max ? `${text.slice(0, max)}…` : text;

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import Input from "../../components/ui/Input";
 import Badge from "../../components/ui/Badge";
-import { CellMain, Table } from "../../components/ui/Table";
+import { CellMain, Table, Thumb } from "../../components/ui/Table";
 import Pagination from "../../components/ui/Pagination";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import usePagination from "../../hooks/usePagination";
@@ -19,17 +19,24 @@ export default function SupportChatsList() {
   const [search, setSearch] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
 
-  const query = buildQuery(pagination.queryParams({ search }));
+  const query = buildQuery(pagination.queryParams());
 
   const { data, loading, error } = useApi(
     () => listSupportChats(query),
-    [pagination.page, pagination.limit, search],
+    [pagination.page, pagination.limit],
   );
 
-  // The API returns the whole support list; the client applies the
-  // "unread only" toggle on the current page.
+  // The support-chats endpoint is paginated server-side without a search
+  // parameter, so both the search term and the "unread only" toggle filter
+  // the rows on the current page.
+  const term = search.trim().toLowerCase();
   const rows = (data?.conversations || []).filter(
-    (row) => !unreadOnly || row.unread_count > 0,
+    (row) =>
+      (!term ||
+        String(row.participant_name || "")
+          .toLowerCase()
+          .includes(term)) &&
+      (!unreadOnly || row.unread_count > 0),
   );
 
   return (
@@ -58,7 +65,10 @@ export default function SupportChatsList() {
           name="search"
           placeholder="User name…"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            pagination.reset();
+          }}
         />
         <label className="row" style={{ paddingBottom: 10 }}>
           <input
@@ -75,15 +85,16 @@ export default function SupportChatsList() {
 
       <Table
         rows={rows}
-        emptyMessage="No support conversations yet."
+        emptyMessage="No support conversations match your filters."
         columns={[
           {
             key: "participant_name",
             label: "User",
             render: (row) => (
-              <CellMain sub={row.participant_avatar ? "" : undefined}>
-                {row.participant_name}
-              </CellMain>
+              <div className="row" style={{ gap: 10 }}>
+                <Thumb src={row.participant_avatar} alt={row.participant_name} />
+                <CellMain>{row.participant_name}</CellMain>
+              </div>
             ),
           },
           {
@@ -91,14 +102,17 @@ export default function SupportChatsList() {
             label: "Last message",
             render: (row) => (
               <span className="text-sm text-grey">
-                {row.last_message ? truncate(row.last_message, 70) : "No messages yet"}
+                {row.last_message
+                  ? truncate(row.last_message, 70)
+                  : "No messages yet"}
               </span>
             ),
           },
           {
             key: "last_message_at",
             label: "Last activity",
-            render: (row) => timeAgo(row.last_message_at || row.updated_at),
+            render: (row) =>
+              timeAgo(row.last_message_at || row.updated_at),
           },
           {
             key: "unread_count",

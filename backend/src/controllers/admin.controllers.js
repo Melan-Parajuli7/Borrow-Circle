@@ -95,3 +95,9 @@ exports.getSupportChatMessages = asyncHandler(async (req, res) => {
   const result = await AdminService.getSupportChatMessages(req.params.id, req.user, req.query);
   res.json({ success: true, ...result });
 });
+
+// POST /api/admin/support-chats/:id/messages -- admin replies to a user
+exports.sendSupportMessage = asyncHandler(async (req, res) => {
+  const message = await AdminService.sendSupportMessage(req.params.id, req.user, req.body);
+  res.status(201).json({ success: true, message });
+});

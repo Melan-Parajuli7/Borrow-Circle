@@ -5,7 +5,7 @@ import { Thumb } from "../../components/ui/Table";
 import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import useApi from "../../hooks/useApi";
 import { getLoan } from "../../api/loans";
-import { formatDateTime } from "../../utils/format";
+import { formatDateTime, formatMoney } from "../../utils/format";
 import styles from "../pages.module.css";
 
 // One loan. Admins also see the handover code (it is returned to admins by
@@ -22,6 +22,16 @@ export default function LoanDetail() {
     return <div className="alert alert-error">{error}</div>;
   }
   if (!loan) return null;
+
+  const charges =
+    Number(loan.deposit_amount) > 0 ||
+    Number(loan.rental_total) > 0 ||
+    Number(loan.insurance_amount) > 0;
+
+  const totalCharges =
+    (Number(loan.deposit_amount) || 0) +
+    (Number(loan.rental_total) || 0) +
+    (Number(loan.insurance_amount) || 0);
 
   return (
     <div className={styles.page}>
@@ -69,6 +79,82 @@ export default function LoanDetail() {
               </div>
             </div>
           </Card>
+
+          {charges && (
+            <Card title="Charges">
+              <div className={styles["info-list"]}>
+                <div className={styles["info-row"]}>
+                  <span className={styles["info-label"]}>Item value</span>
+                  <span className={styles["info-value"]}>
+                    {formatMoney(loan.item_value)}
+                  </span>
+                </div>
+                <div className={styles["info-row"]}>
+                  <span className={styles["info-label"]}>
+                    Deposit (refundable)
+                  </span>
+                  <span className={styles["info-value"]}>
+                    {formatMoney(loan.deposit_amount)} ·{" "}
+                    <Badge>{loan.deposit_paid ? "paid" : "unpaid"}</Badge>
+                    {loan.deposit_paid && loan.deposit_method
+                      ? ` via ${loan.deposit_method}`
+                      : ""}
+                  </span>
+                </div>
+                <div className={styles["info-row"]}>
+                  <span className={styles["info-label"]}>Rent</span>
+                  <span className={styles["info-value"]}>
+                    {Number(loan.rental_total) > 0
+                      ? `${formatMoney(loan.per_day_charge)}/day × ${loan.rental_days} days = ${formatMoney(loan.rental_total)}`
+                      : "—"}{" "}
+                    ·{" "}
+                    <Badge>
+                      {Number(loan.rental_total) > 0
+                        ? loan.rental_paid
+                          ? "paid"
+                          : "unpaid"
+                        : "—"}
+                    </Badge>
+                  </span>
+                </div>
+                <div className={styles["info-row"]}>
+                  <span className={styles["info-label"]}>Insurance</span>
+                  <span className={styles["info-value"]}>
+                    {formatMoney(loan.insurance_amount)} ·{" "}
+                    <Badge>
+                      {loan.insurance_paid ? "paid" : "unpaid"}
+                    </Badge>
+                  </span>
+                </div>
+                <div className={styles["info-row"]}>
+                  <span className={styles["info-label"]}>Total charges</span>
+                  <span className={styles["info-value"]}>
+                    {formatMoney(totalCharges)}
+                  </span>
+                </div>
+                <div className={styles["info-row"]}>
+                  <span className={styles["info-label"]}>Deposit refund</span>
+                  <span className={styles["info-value"]}>
+                    {loan.deposit_refunded
+                      ? `Refunded ${formatDateTime(loan.deposit_refunded_at)}`
+                      : loan.deposit_paid
+                        ? "Pending"
+                        : "No deposit paid"}
+                  </span>
+                </div>
+                {loan.refund_reference && (
+                  <div className={styles["info-row"]}>
+                    <span className={styles["info-label"]}>
+                      Refund reference
+                    </span>
+                    <span className={styles["info-value"]}>
+                      {loan.refund_reference}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </Card>
+          )}
 
           <Card title="Timeline">
             <div className={styles["info-list"]}>

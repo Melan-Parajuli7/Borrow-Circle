@@ -11,8 +11,18 @@ import usePagination from "../../hooks/usePagination";
 import useApi from "../../hooks/useApi";
 import { listLoans } from "../../api/loans";
 import { buildQuery } from "../../utils/helpers";
-import { formatDate, formatNumber } from "../../utils/format";
+import { formatDate, formatMoney, formatNumber, titleCase } from "../../utils/format";
 import styles from "../pages.module.css";
+
+// Short label for the money state of a loan, used both in the table header
+// and in each row.
+const depositState = (loan) => {
+  const paid = loan.deposit_paid;
+  const refunded = loan.deposit_refunded;
+  if (refunded) return "refunded";
+  if (paid) return "paid";
+  return Number(loan.deposit_amount) > 0 ? "unpaid" : "—";
+};
 
 // Every loan in the system, filterable by derived stage.
 export default function LoansList() {
@@ -119,6 +129,47 @@ export default function LoansList() {
             render: (row) => `${row.start_date} → ${row.end_date}`,
           },
           { key: "stage", label: "Stage", render: (row) => <Badge>{row.stage}</Badge> },
+          {
+            key: "deposit",
+            label: "Deposit",
+            render: (row) => (
+              <CellMain
+                sub={Number(row.insurance_amount) > 0
+                  ? `insurance ${formatMoney(row.insurance_amount)}`
+                  : undefined}
+              >
+                {Number(row.deposit_amount) > 0
+                  ? `${formatMoney(row.deposit_amount)} · ${depositState(row)}`
+                  : "—"}
+              </CellMain>
+            ),
+          },
+          {
+            key: "rental",
+            label: "Rent",
+            render: (row) => (
+              <CellMain
+                sub={Number(row.per_day_charge) > 0
+                  ? `${formatMoney(row.per_day_charge)}/day × ${row.rental_days} days`
+                  : undefined}
+              >
+                {Number(row.rental_total) > 0
+                  ? `${formatMoney(row.rental_total)} · ${titleCase(row.rental_paid ? "paid" : "unpaid")}`
+                  : "—"}
+              </CellMain>
+            ),
+          },
+          {
+            key: "insurance",
+            label: "Insurance",
+            render: (row) => (
+              <Badge>
+                {Number(row.insurance_amount) > 0
+                  ? titleCase(row.insurance_paid ? "paid" : "unpaid")
+                  : "—"}
+              </Badge>
+            ),
+          },
           {
             key: "handed_over_at",
             label: "Handover",

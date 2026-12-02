@@ -1,5 +1,8 @@
 const BorrowRequest = require('../models/borrowRequests.model');
 const AppError = require('../utils/appError');
+// The deposit/insurance rules live with the loans, so a request and the loan
+// it becomes can never quote different numbers.
+const LoanService = require('./loan.services');
 
 const STATUSES = ["pending", "approved", "rejected", "cancelled"];
 const MAX_DAYS = 30; // longest allowed loan
@@ -26,6 +29,10 @@ const daysBetween = (a, b) =>
   (Date.UTC(...b.split("-").map((n, i) => (i === 1 ? n - 1 : +n))) -
     Date.UTC(...a.split("-").map((n, i) => (i === 1 ? n - 1 : +n)))) /
   86400000;
+
+// How many calendar days the borrower is asking for (both ends included).
+// This is the number the deposit/insurance quote is built on.
+const durationDays = (start, end) => daysBetween(start, end) + 1;
 
 const validateDates = (start, end) => {
     if(!isValidDate(start) || !isValidDate(end))
@@ -82,13 +89,20 @@ const createRequest = async (user , body = {}) => {
     if(await BorrowRequest.hasApprovedOverlap(itemId, start, end))
         throw new AppError("The item is already booked for those dates", 409);
 
-    return BorrowRequest.create({
+    const created = await BorrowRequest.create({
         item_id : itemId,
         requester_id : user.id, // Access Token , never from the body
         start_date : start,
         end_date : end,
         message,
     });
+
+    // The estimate the borrower sees straight away, from the same calculator
+    // the approval and the loan use.
+    return {
+        request: created,
+        charges: LoanService.calculateLoanCharges(item, start, end),
+    };
 };
 
 // ----- reads -----
@@ -113,6 +127,14 @@ const getRequest = async (id , user) => {
         throw new AppError("You are not allowed to view this request", 403);
     return request;
 };
+
+// ---- charges ----
+
+// What the borrower will pay once this request is approved. Returns the same
+// numbers the loan will carry, so the borrower can decide before the loan
+// is ever created.
+const quoteRequest = async (id , user) =>
+    LoanService.quoteRequest(id, user);
 
 // ---- status changes ----
 
@@ -149,7 +171,24 @@ const approveRequest = async (id , user) => {
 
         const updated = await BorrowRequest.updateStatus(request.id , "pending", "approved");
         if(!updated) throw new AppError("This request was just changed, please refresh", 409);
-        return updated;
+
+        // Approving is the moment the charges become real: send them
+        // back with the response so the borrower sees the numbers immediately.
+        // The prices the lister set on the item drive every figure.
+        return {
+            ...updated,
+            charges: LoanService.calculateLoanCharges(
+                {
+                    item_value: request.item_value ?? updated.item_value ?? 0,
+                    deposit_amount: request.deposit_amount,
+                    per_day_charge: request.per_day_charge,
+                    insurance_amount: request.insurance_amount,
+                    insurance_type: request.insurance_type,
+                },
+                request.start_date,
+                request.end_date,
+            ),
+        };
     };
 
     const rejectRequest = async (id , user) => {
@@ -183,6 +222,7 @@ const approveRequest = async (id , user) => {
         getMyRequest,
         getIncomingRequests,
         getRequest,
+        quoteRequest,
         approveRequest,
         rejectRequest,
         cancelRequest

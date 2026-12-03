@@ -45,6 +45,16 @@ borrowcircle/
 - **Chat**: Loan coordination and admin support conversations through the REST API.
 - **Appearance**: Light/dark/system theme persisted per user.
 
+- **Admin dashboard (web-only)**: a separate admin UI for overseeing the
+  platform (dashboard, users, items, requests, loans, reviews, support chats),
+  built in Dart under `lib/presentation/screens/admin/` with the same MVVM
+  pattern as the mobile app, reusing `ApiClient`, `app_theme`, and the shared
+  repositories. Shipped as the Flutter web build (`flutter build web`). No
+  admin screens are added to the mobile navigation, and the mobile login is
+  not changed. Admins are ordinary `users` rows with `role = 'admin'`; the
+  admin login UI is separate, but the auth/account backend is shared with the
+  mobile app.
+
 ---
 
 ## Architecture (MVVM)

@@ -10,7 +10,7 @@ The repository contains **three systems** that work together:
 |---|--------|--------|------------|---------|
 | 1 | **Mobile App (Frontend)** | `frontend/` | Flutter (Dart) | Android emulator / device |
 | 2 | **Backend API** | `backend/` | Node.js + Express + PostgreSQL | `http://localhost:3000` |
-| 3 | **Admin Dashboard** | `admin/` | React 19 + Vite | `http://localhost:5173` |
+| 3 | **Admin Dashboard** | `frontend/` (Flutter web) | Flutter (Dart) | `flutter run -d chrome` / `flutter build web` |
 
 ---
 
@@ -119,29 +119,42 @@ The single source of truth for all data, exposed as a REST API. Plain **Express 
 - **Email rules:** registration is limited to the domains in `ALLOWED_EMAIL_DOMAINS` (`patancollege.edu.np`, `study.beds.ac.uk`); exact-domain matching blocks look-alikes.
 - **Email sending:** Nodemailer with Gmail OAuth2 credentials from `.env` (verification / notification mails).
 - **Uploads:** Multer disk storage into `backend/uploads/profile_pics/` and `backend/uploads/items_images/`, images only (jpg/png/gif/webp), 5 MB max per file, served statically at `/uploads/...`.
-- **CORS:** allows the admin dev server (`localhost:5173`, `localhost:4173`) with credentials so the auth cookies travel with requests.
+- **CORS:** allows cross-origin calls with credentials so the auth cookies travel with requests (needed by the Flutter web admin when served on a different port than the API).
 - **Logging:** `morgan` request logging. Errors funnel through a central error middleware returning `{ success: false, message }`.
 
 ---
 
-### 2.3 Admin Dashboard — React Web App (`admin/`)
+### 2.3 Admin Dashboard — Flutter Web (`frontend/`)
 
-A browser dashboard for the team/moderators to oversee the whole platform. Built with **React 19 + Vite + React Router 7**, plain CSS with CSS variables (primary teal `#0F766E`), and `axios` configured `withCredentials` so the JWT cookies are sent automatically.
+A browser dashboard for the team/moderators to oversee the whole platform,
+reimplemented in **Dart** inside the Flutter app under
+`frontend/lib/presentation/screens/admin/` (web-only — no admin screens are
+added to the mobile navigation). It follows the same **MVVM** pattern as the
+mobile app (View → ViewModel → Repository → ApiClient → Express API), reuses
+the existing `app_theme` (primary teal `#0F766E`), and is shipped as the
+Flutter web build via `flutter build web` (output in `build/web`, servable by
+any static file host) or run with `flutter run -d chrome`.
 
-**Auth model:** login at `/login` sets the httpOnly cookies via the API; an axios interceptor calls `/api/users/refresh` once on a `401 TOKEN_EXPIRED` and retries; failure falls back to the login screen. Only accounts whose `users.role = 'admin'` can pass the `restrictTo('admin')` guard on every `/api/admin/*` route — regular users see an "Admins only" screen.
+**Auth model:** login at `/admin/login` sets the same httpOnly session cookies
+via `POST /api/users/login`; token refresh on expiry is handled transparently
+by `ApiClient`. The admin login **UI** is separate from the mobile login
+(`/auth`, which is unchanged), but the auth/account **backend is shared**:
+admins are ordinary `users` rows with `role = 'admin'`, and every
+`/api/admin/*` route is guarded by `restrictTo('admin')` — regular users get a
+`403`. There is no separate admin account table or token type.
 
 **Pages:**
 
 | Route | What it does |
 |-------|--------------|
-| `/login` | Email + password sign-in (cookies) |
-| `/dashboard` | Platform counters + newest users / items / requests / loans |
-| `/users`, `/users/:id` | All accounts: search, role filter; change role, delete (blocked with loan history), view owned items |
-| `/items`, `/items/:id` | All listings: search, category / condition / availability filters, delete |
-| `/requests`, `/requests/:id` | All requests: status filter, **approve / reject** (admin override) |
-| `/loans`, `/loans/:id` | All loans: stage / status filters; full record incl. handover code |
-| `/reviews`, `/reviews/:id` | All reviews: rating filter, **delete** for moderation |
-| `/support-chats`, `/support-chats/:id` | Conversations between users and admins only (private user-to-user chats are never listed) |
+| `/admin/login` | Email + password sign-in (cookies), separate from the mobile login |
+| `/admin/dashboard` | Platform counters + newest users / items / requests / loans |
+| `/admin/users`, `/admin/users/:id` | All accounts: search, role filter; change role, delete (blocked with loan history), view owned items |
+| `/admin/items`, `/admin/items/:id` | All listings: search, category / condition / availability filters, delete |
+| `/admin/requests`, `/admin/requests/:id` | All requests: status filter, **approve / reject** (admin override) |
+| `/admin/loans`, `/admin/loans/:id` | All loans: stage / status filters; full record incl. handover code |
+| `/admin/reviews`, `/admin/reviews/:id` | All reviews: rating filter, **delete** for moderation |
+| `/admin/support-chats`, `/admin/support-chats/:id` | Conversations between users and admins only (private user-to-user chats are never listed) |
 
 ---
 
@@ -153,7 +166,7 @@ A browser dashboard for the team/moderators to oversee the whole platform. Built
 | Backend API | Node.js, Express 5 |
 | Database | PostgreSQL (via `pg` connection pool) |
 | Auth | JWT (httpOnly cookies) + bcrypt password hashing + refresh-token rotation |
-| Admin panel | React 19, Vite 8, React Router 7, axios |
+| Admin panel | Flutter web (Dart), Provider (MVVM) |
 | File storage | Local disk (`backend/uploads/`) via Multer |
 | Email | Nodemailer (Gmail OAuth2) |
 | Design | Figma |
@@ -167,8 +180,8 @@ A browser dashboard for the team/moderators to oversee the whole platform. Built
 
 | Component | Requirement |
 |-----------|-------------|
-| **Node.js** | 18 LTS or newer (backend + admin) |
-| **npm** | 9+ (bundled with Node.js) |
+| **Node.js** | 18 LTS or newer (backend) |
+| **npm** | 9+ (bundled with Node.js, backend) |
 | **PostgreSQL** | 14 or newer, running locally (or reachable over the network) |
 | **Flutter SDK** | 3.13+ / Dart ^3.13.4 (mobile app) |
 | **Android Studio** (or VS Code + Flutter extension) | for emulator/device builds |
@@ -185,7 +198,6 @@ A browser dashboard for the team/moderators to oversee the whole platform. Built
 | Port | Used by |
 |------|---------|
 | `3000` | Backend API (configurable via `PORT` in `backend/.env`) |
-| `5173` | Admin dashboard (Vite dev server; `4173` for `vite preview`) |
 | `5432` | PostgreSQL |
 | `5000` | Port the Flutter app is configured to call (`app_constants.dart`) — keep the API and this value in sync |
 
@@ -272,13 +284,14 @@ Run the test suite (real services against the real database):
 npm test
 ```
 
-### Step 3 — Admin Dashboard
+### Step 3 — Admin Dashboard (Flutter web)
 
 ```bash
-cd admin
-npm install
-cp .env.example .env       # defaults: VITE_API_URL=http://localhost:3000/api
-npm run dev                # http://localhost:5173
+cd frontend
+flutter pub get
+flutter run -d chrome          # admin login at http://localhost:<port>/admin/login
+# or, for a static deploy:
+flutter build web              # output in build/web
 ```
 
 Promote yourself (or any account) to admin once the backend is running:
@@ -310,7 +323,8 @@ Remember to keep the port aligned with the backend's `PORT` (default `3000`) —
 | System | Commands |
 |--------|----------|
 | Backend | `cd backend && npm install && npm start` |
-| Admin | `cd admin && npm install && npm run dev` |
+| Admin (Flutter web) | `cd frontend && flutter pub get && flutter run -d chrome` |
+| Admin (static build) | `cd frontend && flutter build web` |
 | Mobile | `cd frontend && flutter pub get && flutter run` |
 
 ---
@@ -342,7 +356,8 @@ BorrowCircle/
 │   ├── package.json
 │   └── server.js                 # entry point: connect DB → listen on PORT
 │
-├── frontend/                     ← SYSTEM 1: Flutter mobile app (MVVM)
+├── frontend/                     ← SYSTEM 1: Flutter mobile app (MVVM) +
+│   │                             # web-only admin dashboard
 │   ├── lib/
 │   │   ├── main.dart             # entry point: dependency injection + runApp
 │   │   ├── app.dart              # MaterialApp, theme, named routes
@@ -351,41 +366,28 @@ BorrowCircle/
 │   │   │   └── network/          # api_client.dart, app_exception.dart
 │   │   ├── data/
 │   │   │   ├── models/           # item, loan, request, review, user, chat...
+│   │   │   │                     # (+ admin_*.dart)
 │   │   │   ├── repositories/     # feature repositories (API implementations)
+│   │   │   │                     # (+ admin_repository.dart)
 │   │   │   └── services/         # chat service
 │   │   └── presentation/
-│   │       ├── routes/           # app_routes.dart
-│   │       ├── screens/          # all app screens (home, loans, chat, QR...)
+│   │       ├── routes/           # app_routes.dart (+ admin_routes.dart)
+│   │       ├── screens/          # all app screens + screens/admin/ (web-only)
+│   │       │                     # admin login, dashboard, users, items,
+│   │       │                     # requests, loans, reviews, support chats
 │   │       ├── viewmodels/       # ChangeNotifier state holders per feature
+│   │       │                     # (+ admin_*_viewmodel.dart)
 │   │       ├── widgets/          # reusable UI components
+│   │       │                     # (+ widgets/admin/)
 │   │       ├── theme/            # app_theme.dart
 │   │       └── utils/            # validators, formatting, receipts
 │   ├── assets/                   # images & app icon
+│   ├── web/                      # Flutter web target (admin build output)
 │   ├── test/
 │   ├── pubspec.yaml              # Flutter dependencies
 │   ├── API_DOCS.md               # REST API reference
 │   ├── INTEGRATION.md            # how the app connects to the backend
 │   └── README.md                 # frontend-specific docs
-│
-├── admin/                        ← SYSTEM 3: React admin dashboard
-│   ├── src/
-│   │   ├── api/                  # axios instance + endpoint modules (users, items...)
-│   │   ├── components/
-│   │   │   ├── layout/           # AdminLayout, ProtectedRoute
-│   │   │   ├── ui/               # Button, Card, Table, Modal, Badge...
-│   │   │   └── forms/            # UserRoleForm
-│   │   ├── contexts/             # AuthContext
-│   │   ├── hooks/                # useApi, useAuth, usePagination
-│   │   ├── pages/                # Dashboard, Users, Items, Requests, Loans,
-│   │   │                          # Reviews, SupportChats, Login
-│   │   ├── styles/               # CSS variables + globals
-│   │   ├── utils/                # helpers, formatting
-│   │   ├── App.jsx, main.jsx, routes.jsx
-│   ├── public/
-│   ├── .env.example              # VITE_API_URL, VITE_APP_NAME
-│   ├── package.json
-│   └── vite.config.js
-│
 └── .git/ , .kilo/                # tooling folders
 ```
 

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:borrowcircle/app.dart';
 import 'package:borrowcircle/core/network/api_client.dart';
 import 'package:borrowcircle/data/repositories/account_repository_impl.dart';
+import 'package:borrowcircle/data/repositories/admin_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/auth_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/calendar_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/fingerprint_repository_impl.dart';
@@ -19,6 +20,13 @@ import 'package:borrowcircle/data/repositories/request_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/review_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/task_repository_impl.dart';
 import 'package:borrowcircle/presentation/viewmodels/account_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_dashboard_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_loans_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_reviews_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_requests_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_support_chats_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_users_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/admin_items_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/calendar_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/conversation_viewmodel.dart';
@@ -65,6 +73,9 @@ void main() async {
   final groupRepository = GroupRepositoryImpl(apiClient);
   final taskRepository = TaskRepositoryImpl();
 
+  // Web-only admin dashboard, sharing the same ApiClient and session.
+  final adminRepository = AdminRepositoryImpl(apiClient);
+
   runApp(
     MultiProvider(
       providers: [
@@ -108,6 +119,16 @@ void main() async {
         ChangeNotifierProvider(
           create: (_) => CalendarViewModel(CalendarRepositoryImpl()),
         ),
+
+        // Web-only admin viewmodels (no mobile UI entry point; routes are
+        // guarded by role == 'admin' inside each admin screen).
+        ChangeNotifierProvider(create: (_) => AdminDashboardViewModel(adminRepository)),
+        ChangeNotifierProvider(create: (_) => AdminUsersViewModel(adminRepository)),
+        ChangeNotifierProvider(create: (_) => AdminItemsViewModel(adminRepository)),
+        ChangeNotifierProvider(create: (_) => AdminRequestsViewModel(adminRepository)),
+        ChangeNotifierProvider(create: (_) => AdminLoansViewModel(adminRepository)),
+        ChangeNotifierProvider(create: (_) => AdminReviewsViewModel(adminRepository)),
+        ChangeNotifierProvider(create: (_) => AdminSupportChatsViewModel(adminRepository)),
       ],
       child: const BorrowCircleApp(),
     ),

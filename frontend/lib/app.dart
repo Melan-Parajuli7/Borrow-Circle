@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'presentation/theme/app_theme.dart';
 import 'presentation/routes/app_routes.dart';
+import 'presentation/routes/admin_routes.dart';
 import 'presentation/viewmodels/account_viewmodel.dart';
 
 /// Root [StatelessWidget] of the BorrowCircle app.
@@ -52,7 +53,12 @@ class BorrowCircleApp extends StatelessWidget {
             // The splash screen performs the session check and redirects to
             // either Home or Welcome accordingly.
             initialRoute: AppRoutes.splash,
-            routes: AppRoutes.routes,
+            routes: {
+              ...AppRoutes.routes,
+              // Web-only admin dashboard; no mobile navigation entry points
+              // to these routes, so the phone UI is unchanged.
+              ...AdminRoutes.routes,
+            },
             // Fallback for any route not declared in [AppRoutes.routes].
             onGenerateRoute: (settings) {
               return MaterialPageRoute(

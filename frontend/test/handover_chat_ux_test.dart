@@ -147,6 +147,23 @@ class _FakeLoanRepository implements LoanRepository {
   @override
   Future<LoanModel> refundDeposit(int loanId, {String? reference}) =>
       throw UnimplementedError();
+
+  @override
+  Future<Map<String, dynamic>> initiateEsewa(int loanId, String kind) =>
+      throw UnimplementedError();
+
+  @override
+  Future<LoanModel> verifyEsewa(
+    int loanId, {
+    required String kind,
+    required String bookingId,
+    String? correlationId,
+    String? transactionUuid,
+    bool allowTestConfirm = false,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> cancelEsewa(int loanId, String bookingId) async {}
 }
 
 /// A loan waiting to be handed over (or already handed over).
@@ -344,6 +361,50 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.fetches, 2);
     });
+
+    testWidgets(
+      'owner Confirm handover stays disabled until all charges are paid',
+      (tester) async {
+        final unpaidLoan = _loan(
+          perDayCharge: 50,
+          rentalDays: 3,
+          rentalTotal: 150,
+          rentalPaid: false,
+        );
+        final repo = await _pumpHandover(tester, owner, unpaidLoan);
+
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(Checkbox));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+
+        final confirmBtn = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, 'Confirm handover'),
+        );
+        expect(confirmBtn.onPressed, isNull);
+        expect(
+          find.textContaining('pay all outstanding charges'),
+          findsOneWidget,
+        );
+
+        repo.respondWith(
+          _loan(
+            perDayCharge: 50,
+            rentalDays: 3,
+            rentalTotal: 150,
+            rentalPaid: true,
+          ),
+        );
+        await tester.tap(find.byIcon(Icons.refresh));
+        await tester.pumpAndSettle();
+
+        final enabledBtn = tester.widget<ElevatedButton>(
+          find.widgetWithText(ElevatedButton, 'Confirm handover'),
+        );
+        expect(enabledBtn.onPressed, isNotNull);
+      },
+    );
 
     testWidgets('borrower screen polls while the handover is pending', (
       tester,

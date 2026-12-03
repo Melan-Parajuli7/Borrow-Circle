@@ -182,6 +182,52 @@ class LoanViewModel extends BaseViewModel {
         }
       });
 
+  /// Books an eSewa Intent transaction for [kind] (`deposit`, `insurance`, or `rental`).
+  Future<Map<String, dynamic>?> initiateEsewa(int loanId, String kind) =>
+      runWithLoadingValue<Map<String, dynamic>?>(() async {
+        try {
+          _actionError = null;
+          return await _repository.initiateEsewa(loanId, kind);
+        } on Exception catch (e) {
+          _actionError = e.toString();
+          return null;
+        }
+      });
+
+  /// Verifies an eSewa Intent booking and returns the updated [LoanModel].
+  Future<LoanModel?> verifyEsewa(
+    int loanId, {
+    required String kind,
+    required String bookingId,
+    String? correlationId,
+    String? transactionUuid,
+    bool allowTestConfirm = false,
+  }) => runWithLoadingValue<LoanModel?>(() async {
+    try {
+      _actionError = null;
+      return await _repository.verifyEsewa(
+        loanId,
+        kind: kind,
+        bookingId: bookingId,
+        correlationId: correlationId,
+        transactionUuid: transactionUuid,
+        allowTestConfirm: allowTestConfirm,
+      );
+    } on Exception catch (e) {
+      _actionError = e.toString();
+      return null;
+    }
+  });
+
+  /// Cancels an uncompleted eSewa Intent booking.
+  Future<void> cancelEsewa(int loanId, String bookingId) async {
+    try {
+      await _repository.cancelEsewa(loanId, bookingId);
+    } on Exception catch (_) {
+      // Best-effort cancellation on dismiss.
+    }
+  }
+
   /// Clears the last action error (e.g. when a screen opens a new attempt).
   void clearActionError() {
     _actionError = null;

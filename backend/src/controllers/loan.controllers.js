@@ -62,3 +62,23 @@ exports.refundDeposit = asyncHandler(async (req , res) => {
     const loan = await LoanService.refundDeposit(req.params.id, req.user, req.body);
     res.status(201).json({success : true , loan})
 });
+
+exports.initiateEsewa = asyncHandler(async (req, res) => {
+    const origin = `${req.protocol}://${req.get("host")}`;
+    const booking = await LoanService.initiateEsewa(req.params.id, req.user, req.body, origin);
+    res.status(201).json({ success: true, booking });
+});
+
+exports.verifyEsewa = asyncHandler(async (req, res) => {
+    const loan = await LoanService.verifyEsewa(req.params.id, req.user, req.body);
+    res.status(201).json({ success: true, loan });
+});
+
+exports.cancelEsewa = asyncHandler(async (req, res) => {
+    const result = await LoanService.cancelEsewa(req.params.id, req.user, req.body);
+    res.json({ success: true, result });
+});
+
+exports.esewaCallback = asyncHandler(async (req, res) => {
+    res.json({ success: true, received: req.body || req.query });
+});

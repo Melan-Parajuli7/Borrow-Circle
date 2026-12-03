@@ -58,6 +58,7 @@ class AppStatic {
   /// "like_new" -> "Like new"
   static String pretty(String s) {
     if (s.isEmpty) return s;
+    if (s.toLowerCase() == 'esewa') return 'eSewa';
     final t = s.replaceAll('_', ' ');
     return t[0].toUpperCase() + t.substring(1);
   }

@@ -13,7 +13,7 @@ const create = async ({ full_name, email, password, avatar }) => {
 
 const findByEmail = async (email) => {
   const { rows } = await pool.query(
-    `SELECT id, full_name, email, avatar, role, created_at, updated_at
+    `SELECT id, full_name, email, avatar, role, wallet_balance, created_at, updated_at
      FROM users WHERE email = ?`,
     [email],
   );
@@ -31,7 +31,7 @@ const findByEmailwithPassword = async (email) => {
 
 const findById = async (id) => {
   const { rows } = await pool.query(
-    `SELECT id, full_name, email, avatar, role, created_at, updated_at
+    `SELECT id, full_name, email, avatar, role, wallet_balance, created_at, updated_at
      FROM users WHERE id = ?`,
     [id],
   );
@@ -47,7 +47,7 @@ const findByIdwithPassowrd = async (id) => {
 // role lookup (admin support chat). ASC id so the result is deterministic.
 const findByRole = async (role) => {
   const { rows } = await pool.query(
-    `SELECT id, full_name, email, avatar, role, created_at, updated_at
+    `SELECT id, full_name, email, avatar, role, wallet_balance, created_at, updated_at
      FROM users WHERE role = ? ORDER BY id ASC LIMIT 1`,
     [role],
   );
@@ -94,7 +94,7 @@ const findAll = async ({ role, search, limit = 10, offset = 0 } = {}) => {
     params,
   );
   const { rows } = await pool.query(
-    `SELECT id, full_name, email, avatar, role, created_at, updated_at
+    `SELECT id, full_name, email, avatar, role, wallet_balance, created_at, updated_at
        FROM users
       WHERE ${where}
       ORDER BY created_at DESC, id DESC

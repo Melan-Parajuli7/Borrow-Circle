@@ -4,9 +4,12 @@
 // Run with:  flutter test
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:borrowcircle/core/constants/app_static.dart';
 import 'package:borrowcircle/data/models/loan_charges_model.dart';
 import 'package:borrowcircle/data/models/loan_model.dart';
+import 'package:borrowcircle/data/models/user_model.dart';
 import 'package:borrowcircle/presentation/utils/format.dart';
+import 'package:borrowcircle/presentation/widgets/app_widgets.dart';
 
 /// A loan exactly as `present()` returns it after the deposit is paid.
 Map<String, dynamic> loanJson({
@@ -287,6 +290,25 @@ void main() {
     test('moneyShort drops the decimals', () {
       expect(Fmt.moneyShort(1234.5), 'Rs 1,235');
       expect(Fmt.moneyShort(200), 'Rs 200');
+    });
+  });
+
+  group('eSewa & wallet balance support', () {
+    test('kPaymentMethods includes eSewa alongside wallet, card, and bank', () {
+      final values = kPaymentMethods.map((m) => m.value).toList();
+      expect(values, containsAll(['esewa', 'wallet', 'card', 'bank']));
+      expect(AppStatic.pretty('esewa'), 'eSewa');
+    });
+
+    test('UserModel parses wallet_balance cleanly', () {
+      final u = UserModel.fromJson({
+        'id': 10,
+        'full_name': 'Nabin',
+        'email': 'nabin@study.beds.ac.uk',
+        'wallet_balance': 4500.5,
+      });
+      expect(u.walletBalance, 4500.5);
+      expect(u.copyWith(walletBalance: 1200).walletBalance, 1200);
     });
   });
 }

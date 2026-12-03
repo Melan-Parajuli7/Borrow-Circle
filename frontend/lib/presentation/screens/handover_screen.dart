@@ -415,7 +415,8 @@ class _HandoverScreenState extends State<HandoverScreen> {
                 text: 'Confirm handover',
                 icon: Icons.check,
                 isLoading: busy,
-                onPressed: _checked ? _confirm : null,
+                onPressed:
+                    (_checked && loan.chargesSettled) ? _confirm : null,
               )
             // The borrower's call to action is a re-read of the loan: it is
             // filled with the brand teal and spins while it fetches.
@@ -550,11 +551,12 @@ class _HandoverScreenState extends State<HandoverScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Ask ${loan.borrowerName} to settle the deposit and insurance '
-                'before you hand the item over.',
-                style:  TextStyle(
+                'Ask ${loan.borrowerName} to pay all outstanding charges '
+                '(deposit, rent, and insurance) before you can confirm handover.',
+                style: TextStyle(
                   fontSize: 13,
-                  color: scheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.error,
                 ),
               ),
             ),

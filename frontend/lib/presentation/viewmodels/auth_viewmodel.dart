@@ -79,6 +79,16 @@ class AuthViewModel extends BaseViewModel {
     notifyListeners();
   }
 
+  /// Refreshes the signed-in user profile (e.g. updated wallet balance).
+  Future<void> refreshUser() async {
+    try {
+      _user = await _repository.getMe();
+      notifyListeners();
+    } catch (_) {
+      // Keep the existing cached user if refresh fails transiently.
+    }
+  }
+
   @override
   void reset() {
     super.reset();

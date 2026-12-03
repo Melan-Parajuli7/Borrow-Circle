@@ -514,8 +514,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Welcome back'), findsOneWidget);
-      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Good to see you.'), findsOneWidget);
+      expect(find.text('Log in'), findsOneWidget);
+      expect(find.text('Sign up'), findsNothing);
+      expect(find.text('Create an account'), findsNothing);
       expect(tester.takeException(), isNull);
     }
   });

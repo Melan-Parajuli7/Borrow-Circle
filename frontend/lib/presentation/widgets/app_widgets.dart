@@ -816,6 +816,12 @@ class PaymentMethodOption {
 /// The three payment methods, in the order they are offered.
 const kPaymentMethods = <PaymentMethodOption>[
   PaymentMethodOption(
+    value: 'esewa',
+    label: 'eSewa',
+    hint: 'Pay via eSewa wallet / Intent checkout',
+    icon: Icons.qr_code_2_rounded,
+  ),
+  PaymentMethodOption(
     value: 'wallet',
     label: 'BorrowCircle wallet',
     hint: 'Instant, no extra fee',
@@ -844,11 +850,15 @@ class PaymentMethodSelector extends StatelessWidget {
   /// Called when the borrower taps a method.
   final ValueChanged<String> onChanged;
 
+  /// Optional wallet balance label shown next to the BorrowCircle wallet hint.
+  final String? walletBalanceText;
+
   /// Optional human label for the currently selected method.
   const PaymentMethodSelector({
     super.key,
     required this.selected,
     required this.onChanged,
+    this.walletBalanceText,
   });
 
   @override
@@ -868,7 +878,13 @@ class PaymentMethodSelector extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               title: Row(
                 children: [
-                  Icon(method.icon, color: scheme.primary, size: 20),
+                  Icon(
+                    method.icon,
+                    color: method.value == 'esewa'
+                        ? const Color(0xFF60BB46)
+                        : scheme.primary,
+                    size: 20,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -885,7 +901,9 @@ class PaymentMethodSelector extends StatelessWidget {
               subtitle: Padding(
                 padding: const EdgeInsets.only(left: 34),
                 child: Text(
-                  method.hint,
+                  method.value == 'wallet' && walletBalanceText != null
+                      ? 'Available: $walletBalanceText \u00b7 ${method.hint}'
+                      : method.hint,
                   style: TextStyle(
                     fontSize: 13,
                     color: scheme.onSurfaceVariant,

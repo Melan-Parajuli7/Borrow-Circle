@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_static.dart';
 import '../utils/format.dart';
 import '../widgets/app_widgets.dart';
+import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
 import '../../data/models/loan_model.dart';
 import '../../data/models/loan_charges_model.dart';
@@ -52,7 +54,9 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
       _error = null;
     });
     final vm = context.read<LoanViewModel>();
+    final authVm = context.read<AuthViewModel>();
     final charges = await vm.fetchCharges(widget.loan.id);
+    await authVm.refreshUser();
     if (!mounted) return;
     setState(() {
       _charges = charges;
@@ -72,6 +76,27 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
     // A confirmation step, because every one of these moves money.
     final paysDeposit = charges.canPayDeposit;
     final paysInsurance = !paysDeposit && charges.canPayInsurance;
+    final kind = paysDeposit
+        ? 'deposit'
+        : paysInsurance
+        ? 'insurance'
+        : 'rental';
+    final amount = paysDeposit
+        ? charges.depositAmount
+        : paysInsurance
+        ? charges.insuranceAmount
+        : charges.rentalTotal;
+
+    if (_method == 'esewa') {
+      await _payWithEsewa(
+        kind: kind,
+        amount: amount,
+        paysDeposit: paysDeposit,
+        paysInsurance: paysInsurance,
+      );
+      return;
+    }
+
     // Anything left after the deposit and the insurance is the rent.
     final title = paysDeposit
         ? 'Pay the deposit?'
@@ -111,12 +136,12 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
 
     setState(() => _paying = true);
     final vm = context.read<LoanViewModel>();
-    final updated =
-        paysDeposit
-            ? await vm.payDeposit(widget.loan.id, _method!)
-            : paysInsurance
-            ? await vm.payInsurance(widget.loan.id, _method!)
-            : await vm.payRental(widget.loan.id, _method!);
+    final authVm = context.read<AuthViewModel>();
+    final updated = paysDeposit
+        ? await vm.payDeposit(widget.loan.id, _method!)
+        : paysInsurance
+        ? await vm.payInsurance(widget.loan.id, _method!)
+        : await vm.payRental(widget.loan.id, _method!);
     if (!mounted) return;
     setState(() => _paying = false);
 
@@ -129,7 +154,215 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
       return;
     }
 
+    await _onPaymentSucceeded(
+      vm: vm,
+      authVm: authVm,
+      paysDeposit: paysDeposit,
+      paysInsurance: paysInsurance,
+    );
+  }
+
+  Future<void> _payWithEsewa({
+    required String kind,
+    required double amount,
+    required bool paysDeposit,
+    required bool paysInsurance,
+  }) async {
+    final vm = context.read<LoanViewModel>();
+    final authVm = context.read<AuthViewModel>();
+
+    setState(() => _paying = true);
+    final booking = await vm.initiateEsewa(widget.loan.id, kind);
+    if (!mounted) return;
+    setState(() => _paying = false);
+
+    if (booking == null) {
+      showSnack(
+        context,
+        vm.actionError ?? 'Could not initiate eSewa checkout',
+        isError: true,
+      );
+      return;
+    }
+
+    final bookingId = '${booking['booking_id'] ?? ''}';
+    final correlationId = '${booking['correlation_id'] ?? ''}';
+    final transactionUuid = '${booking['transaction_uuid'] ?? ''}';
+    final deeplink = '${booking['deeplink'] ?? ''}';
+    final sandboxFallback = booking['sandbox_fallback'] == true;
+
+    if (!mounted) return;
+    final verifiedLoan = await showDialog<LoanModel>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        var checking = false;
+        String? statusNote;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> launchEsewa() async {
+              final uri = Uri.tryParse(deeplink);
+              if (uri == null) return;
+              final launched = await launchUrl(
+                uri,
+                mode: LaunchMode.externalApplication,
+              );
+              if (!launched && ctx.mounted) {
+                setDialogState(() {
+                  statusNote =
+                      'Could not open eSewa app automatically. Complete payment via the link or use Confirm Sandbox Test below.';
+                });
+              }
+            }
+
+            Future<void> verify({required bool allowTestConfirm}) async {
+              setDialogState(() {
+                checking = true;
+                statusNote = null;
+              });
+              final loan = await vm.verifyEsewa(
+                widget.loan.id,
+                kind: kind,
+                bookingId: bookingId,
+                correlationId: correlationId,
+                transactionUuid: transactionUuid,
+                allowTestConfirm: allowTestConfirm,
+              );
+              if (!ctx.mounted) return;
+              if (loan != null) {
+                Navigator.pop(ctx, loan);
+              } else {
+                setDialogState(() {
+                  checking = false;
+                  statusNote =
+                      vm.actionError ?? 'eSewa payment is not completed yet.';
+                });
+              }
+            }
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  const Icon(
+                    Icons.qr_code_2_rounded,
+                    color: Color(0xFF60BB46),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Text('eSewa Intent Checkout')),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Amount: ${Fmt.money(amount)} ($kind)',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Booking ID: $bookingId',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  if (correlationId.isNotEmpty)
+                    Text(
+                      'Correlation ID: $correlationId',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  const SizedBox(height: 12),
+                  if (deeplink.isNotEmpty)
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.tonalIcon(
+                        onPressed: checking ? null : launchEsewa,
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: const Text('Open eSewa App / Portal'),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Text(
+                      'Test Credentials: 9711111111 / 9711111112 / 9711111113 · Pass: Nepal@123 · MPIN: 1122 · Token: 123456',
+                      style: TextStyle(fontSize: 11.5, height: 1.35),
+                    ),
+                  ),
+                  if (statusNote != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      statusNote!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(ctx).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: checking
+                      ? null
+                      : () async {
+                          await vm.cancelEsewa(widget.loan.id, bookingId);
+                          if (ctx.mounted) Navigator.pop(ctx, null);
+                        },
+                  child: const Text('Cancel'),
+                ),
+                if (!sandboxFallback)
+                  TextButton(
+                    onPressed: checking
+                        ? null
+                        : () => verify(allowTestConfirm: false),
+                    child: const Text('Verify Status'),
+                  ),
+                FilledButton(
+                  onPressed: checking
+                      ? null
+                      : () => verify(allowTestConfirm: true),
+                  child: checking
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          sandboxFallback
+                              ? 'Confirm eSewa Test Pay'
+                              : 'Confirm Test Pay',
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (verifiedLoan == null || !mounted) return;
+    await _onPaymentSucceeded(
+      vm: vm,
+      authVm: authVm,
+      paysDeposit: paysDeposit,
+      paysInsurance: paysInsurance,
+    );
+  }
+
+  Future<void> _onPaymentSucceeded({
+    required LoanViewModel vm,
+    required AuthViewModel authVm,
+    required bool paysDeposit,
+    required bool paysInsurance,
+  }) async {
     final next = await vm.fetchCharges(widget.loan.id);
+    await authVm.refreshUser();
     if (!mounted) return;
     setState(() => _charges = next);
 
@@ -143,8 +376,6 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
     );
 
     if (next != null && next.amountDue <= 0) {
-      // Everything settled: send the borrower back to the handover screen so
-      // they can show the code to the owner.
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -391,14 +622,16 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'The gateway is running in demo mode: nothing is charged, the app '
-            'just records the method you picked.',
+            'Pay via eSewa Intent checkout, BorrowCircle wallet (refunded deposits return to your wallet), card, or bank.',
             style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
           PaymentMethodSelector(
             selected: _method,
             onChanged: (value) => setState(() => _method = value),
+            walletBalanceText: context.watch<AuthViewModel>().user != null
+                ? Fmt.money(context.watch<AuthViewModel>().user!.walletBalance)
+                : null,
           ),
           const SizedBox(height: 8),
           if (!charges.canPayDeposit && !charges.insurancePaid)

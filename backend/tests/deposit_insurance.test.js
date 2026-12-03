@@ -104,11 +104,13 @@ const makeSecondLoan = async () => {
     item_value: 1000,
   });
   const offset = 40 + SECOND_LOAN_COUNT * 10;
-  const secondRequest = await RequestService.createRequest(borrower, {
-    item_id: fresh.id,
-    start_date: apiDay(offset),
-    end_date: apiDay(offset + 3),
-  });
+  const secondRequest = (
+    await RequestService.createRequest(borrower, {
+      item_id: fresh.id,
+      start_date: apiDay(offset),
+      end_date: apiDay(offset + 3),
+    })
+  ).request;
   await RequestService.approveRequest(secondRequest.id, owner);
   const loan = await LoanService.createLoan(owner, {
     request_id: secondRequest.id,
@@ -304,6 +306,8 @@ test("handover with the right code starts the loan", async () => {
 
 test("handover with a wrong code is refused", async () => {
   const loanId = await makeSecondLoan();
+  await LoanService.payDeposit(loanId, borrower, { method: "wallet" });
+  await LoanService.payInsurance(loanId, borrower, { method: "wallet" });
   await assert.rejects(
     () => LoanService.handoverLoan(loanId, owner, { code: "000000" }),
     (e) => e.statusCode === 400 && /incorrect handover code/i.test(e.message),
@@ -340,6 +344,7 @@ test("a loan with no deposit has nothing to refund", async () => {
 test("only the owner or an admin may refund the deposit", async () => {
   const loanId = await makeSecondLoan();
   await LoanService.payDeposit(loanId, borrower, { method: "wallet" });
+  await LoanService.payInsurance(loanId, borrower, { method: "wallet" });
   await LoanService.handoverLoan(
     loanId,
     owner,
@@ -428,11 +433,13 @@ test("a zero-value item produces a loan with no charges at all", async () => {
     owner_id: owner.id,
     item_value: 0,
   });
-  const req = await RequestService.createRequest(borrower, {
-    item_id: cheap.id,
-    start_date: apiDay(40),
-    end_date: apiDay(42),
-  });
+  const req = (
+    await RequestService.createRequest(borrower, {
+      item_id: cheap.id,
+      start_date: apiDay(40),
+      end_date: apiDay(42),
+    })
+  ).request;
   await RequestService.approveRequest(req.id, owner);
   const loan = await LoanService.createLoan(owner, { request_id: req.id });
 

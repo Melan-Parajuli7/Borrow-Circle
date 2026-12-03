@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     avatar        VARCHAR(255),
     role          VARCHAR(20)  NOT NULL DEFAULT 'user'
                   CHECK (role IN ('user', 'admin')),
+    wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 100000.00 CHECK (wallet_balance >= 0),
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -87,8 +88,8 @@ CREATE TABLE IF NOT EXISTS loans (
     deposit_paid_at      TEXT,
     insurance_paid_at    TEXT,
     deposit_refunded_at  TEXT,
-    deposit_method    VARCHAR(20) CHECK (deposit_method IS NULL OR deposit_method IN ('wallet','card','bank')),
-    insurance_method  VARCHAR(20) CHECK (insurance_method IS NULL OR insurance_method IN ('wallet','card','bank')),
+    deposit_method    VARCHAR(20) CHECK (deposit_method IS NULL OR deposit_method IN ('wallet','card','bank','esewa')),
+    insurance_method  VARCHAR(20) CHECK (insurance_method IS NULL OR insurance_method IN ('wallet','card','bank','esewa')),
     deposit_reference    VARCHAR(120),
     insurance_reference  VARCHAR(120),
     refund_reference     VARCHAR(120),
@@ -97,7 +98,7 @@ CREATE TABLE IF NOT EXISTS loans (
     rental_total      DECIMAL(10,2) NOT NULL DEFAULT 0 CHECK (rental_total >= 0),
     rental_paid       BOOLEAN NOT NULL DEFAULT 0,
     rental_paid_at    TEXT,
-    rental_method     VARCHAR(20) CHECK (rental_method IS NULL OR rental_method IN ('wallet','card','bank')),
+    rental_method     VARCHAR(20) CHECK (rental_method IS NULL OR rental_method IN ('wallet','card','bank','esewa')),
     rental_reference  VARCHAR(120),
     created_at        TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at        TEXT NOT NULL DEFAULT (datetime('now'))

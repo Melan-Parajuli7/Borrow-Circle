@@ -55,6 +55,12 @@ class AppConstants {
       '/loans/$loanId/insurance';
   static String refundLoanDepositEndpoint(int loanId) =>
       '/loans/$loanId/refund-deposit';
+  static String esewaInitiateEndpoint(int loanId) =>
+      '/loans/$loanId/esewa/initiate';
+  static String esewaVerifyEndpoint(int loanId) =>
+      '/loans/$loanId/esewa/verify';
+  static String esewaCancelEndpoint(int loanId) =>
+      '/loans/$loanId/esewa/cancel';
   static String requestChargesEndpoint(int requestId) =>
       '/requests/$requestId/charges';
 

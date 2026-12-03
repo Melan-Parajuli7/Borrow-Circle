@@ -139,4 +139,45 @@ class LoanRepositoryImpl implements LoanRepository {
           body: {if (reference case final ref?) 'payment_reference': ref},
         ))['loan'],
       );
+
+  @override
+  Future<Map<String, dynamic>> initiateEsewa(int loanId, String kind) async {
+    final json = await _apiClient.post(
+      AppConstants.esewaInitiateEndpoint(loanId),
+      body: {'kind': kind},
+    );
+    return Map<String, dynamic>.from(json['booking'] as Map? ?? json);
+  }
+
+  @override
+  Future<LoanModel> verifyEsewa(
+    int loanId, {
+    required String kind,
+    required String bookingId,
+    String? correlationId,
+    String? transactionUuid,
+    bool allowTestConfirm = false,
+  }) async {
+    final json = await _apiClient.post(
+      AppConstants.esewaVerifyEndpoint(loanId),
+      body: {
+        'kind': kind,
+        'booking_id': bookingId,
+        if (correlationId != null && correlationId.isNotEmpty)
+          'correlation_id': correlationId,
+        if (transactionUuid != null && transactionUuid.isNotEmpty)
+          'transaction_uuid': transactionUuid,
+        if (allowTestConfirm) 'allow_test_confirm': true,
+      },
+    );
+    return LoanModel.fromJson(json['loan']);
+  }
+
+  @override
+  Future<void> cancelEsewa(int loanId, String bookingId) async {
+    await _apiClient.post(
+      AppConstants.esewaCancelEndpoint(loanId),
+      body: {'booking_id': bookingId},
+    );
+  }
 }

@@ -83,13 +83,24 @@ const findByRequestId = async (requestId) => {
   return rows[0];
 };
 
+const formatLoan = (row) =>
+  row
+    ? {
+        ...row,
+        rental_paid: Boolean(row.rental_paid),
+        deposit_paid: Boolean(row.deposit_paid),
+        insurance_paid: Boolean(row.insurance_paid),
+        deposit_refunded: Boolean(row.deposit_refunded),
+      }
+    : row;
+
 // handover code is only selected here (single loan); the service decides who may see it
 const findById = async (id) => {
   const { rows } = await pool.query(
     `SELECT ${LOAN_SELECT}, l.handover_code ${LOAN_FROM} WHERE l.id = ?`,
     [id],
   );
-  return rows[0];
+  return formatLoan(rows[0]);
 };
 
 // Copies item, people and dates straight from the approved request in ONE statement.
@@ -169,7 +180,7 @@ const findList = async (
         LIMIT ? OFFSET ?`,
     [...params, limit, offset],
   );
-  return { loans: rows, total: count.rows[0].total };
+  return { loans: rows.map(formatLoan), total: count.rows[0].total };
 };
 
 const findByBorrower = (userId, opts) =>
@@ -215,7 +226,7 @@ const findAll = async ({ status, stage, search, limit = 10, offset = 0 } = {}) =
        LIMIT ? OFFSET ?`,
     [...params, limit, offset],
   );
-  return { loans: rows, total: count.rows[0].total };
+  return { loans: rows.map(formatLoan), total: count.rows[0].total };
 };
 
 // Handover: loans gets a timestamp AND the item becomes unavailable together.
@@ -248,7 +259,9 @@ const markReturned = (loanId, refundReference = null) =>
     if (loan.changes === 0) return { returned: false, refunded: false, refundedAmount: 0 };
 
     const row = db
-      .prepare("SELECT item_id, deposit_amount, deposit_paid, deposit_refunded FROM loans WHERE id = ?")
+      .prepare(
+        "SELECT item_id, borrower_id, deposit_amount, deposit_paid, deposit_refunded, deposit_method FROM loans WHERE id = ?",
+      )
       .get(loanId);
     const refunded = row.deposit_paid === 1 && row.deposit_refunded !== 1;
 
@@ -261,6 +274,15 @@ const markReturned = (loanId, refundReference = null) =>
                 updated_at = datetime('now')
           WHERE id = ?`,
       ).run(refundReference, loanId);
+
+      if (row.deposit_method === "wallet" && Number(row.deposit_amount) > 0) {
+        db.prepare(
+          `UPDATE users
+              SET wallet_balance = ROUND(wallet_balance + ?, 2),
+                  updated_at = datetime('now')
+            WHERE id = ?`,
+        ).run(Number(row.deposit_amount), row.borrower_id);
+      }
     }
 
     db.prepare("UPDATE items SET is_available = 1 WHERE id = ?").run(row.item_id);
@@ -271,12 +293,37 @@ const markReturned = (loanId, refundReference = null) =>
     };
   });
 
-// ---- payments (mock gateway: the app records the intent, the state flips) ----
+// ---- payments (wallet deduction + gateway reference recording) ----
+
+const debitWalletIfNeeded = (borrowerId, method, amount) => {
+  const numAmount = Number(amount) || 0;
+  if (method !== "wallet" || numAmount <= 0) return true;
+  const debited = db
+    .prepare(
+      `UPDATE users
+          SET wallet_balance = ROUND(wallet_balance - ?, 2),
+              updated_at = datetime('now')
+        WHERE id = ? AND wallet_balance >= ?`,
+    )
+    .run(numAmount, borrowerId, numAmount);
+  return debited.changes > 0;
+};
 
 // The rental charge is the per-day part of the loan: it can be paid once the
 // deposit is secured, and it does not depend on the insurance.
 const markRentalPaid = (loanId, method, reference) =>
   withTransaction(() => {
+    const row = db
+      .prepare(
+        "SELECT borrower_id, rental_total, rental_paid FROM loans WHERE id = ?",
+      )
+      .get(loanId);
+    if (!row || row.rental_paid === 1 || Number(row.rental_total) <= 0) {
+      return { ok: false, reason: "already_paid" };
+    }
+    if (!debitWalletIfNeeded(row.borrower_id, method, row.rental_total)) {
+      return { ok: false, reason: "insufficient_balance" };
+    }
     const info = db
       .prepare(
         `UPDATE loans
@@ -288,11 +335,22 @@ const markRentalPaid = (loanId, method, reference) =>
           WHERE id = ? AND rental_paid = 0 AND rental_total > 0`,
       )
       .run(method ?? null, reference ?? null, loanId);
-    return info.changes > 0;
+    return { ok: info.changes > 0, reason: info.changes > 0 ? null : "already_paid" };
   });
 
 const markDepositPaid = (loanId, method, reference) =>
   withTransaction(() => {
+    const row = db
+      .prepare(
+        "SELECT borrower_id, deposit_amount, deposit_paid FROM loans WHERE id = ?",
+      )
+      .get(loanId);
+    if (!row || row.deposit_paid === 1) {
+      return { ok: false, reason: "already_paid" };
+    }
+    if (!debitWalletIfNeeded(row.borrower_id, method, row.deposit_amount)) {
+      return { ok: false, reason: "insufficient_balance" };
+    }
     const info = db
       .prepare(
         `UPDATE loans
@@ -304,11 +362,22 @@ const markDepositPaid = (loanId, method, reference) =>
           WHERE id = ? AND deposit_paid = 0`,
       )
       .run(method ?? null, reference ?? null, loanId);
-    return info.changes > 0;
+    return { ok: info.changes > 0, reason: info.changes > 0 ? null : "already_paid" };
   });
 
 const markInsurancePaid = (loanId, method, reference) =>
   withTransaction(() => {
+    const row = db
+      .prepare(
+        "SELECT borrower_id, insurance_amount, insurance_paid FROM loans WHERE id = ?",
+      )
+      .get(loanId);
+    if (!row || row.insurance_paid === 1) {
+      return { ok: false, reason: "already_paid" };
+    }
+    if (!debitWalletIfNeeded(row.borrower_id, method, row.insurance_amount)) {
+      return { ok: false, reason: "insufficient_balance" };
+    }
     const info = db
       .prepare(
         `UPDATE loans
@@ -320,11 +389,17 @@ const markInsurancePaid = (loanId, method, reference) =>
           WHERE id = ? AND insurance_paid = 0`,
       )
       .run(method ?? null, reference ?? null, loanId);
-    return info.changes > 0;
+    return { ok: info.changes > 0, reason: info.changes > 0 ? null : "already_paid" };
   });
 
 const markDepositRefunded = (loanId, reference) =>
   withTransaction(() => {
+    const row = db
+      .prepare(
+        "SELECT borrower_id, deposit_amount, deposit_method FROM loans WHERE id = ? AND deposit_paid = 1 AND deposit_refunded = 0",
+      )
+      .get(loanId);
+    if (!row) return null;
     const info = db
       .prepare(
         `UPDATE loans
@@ -336,7 +411,14 @@ const markDepositRefunded = (loanId, reference) =>
       )
       .run(reference ?? null, loanId);
     if (info.changes === 0) return null;
-    const row = db.prepare("SELECT deposit_amount FROM loans WHERE id = ?").get(loanId);
+    if (row.deposit_method === "wallet" && Number(row.deposit_amount) > 0) {
+      db.prepare(
+        `UPDATE users
+            SET wallet_balance = ROUND(wallet_balance + ?, 2),
+                updated_at = datetime('now')
+          WHERE id = ?`,
+      ).run(Number(row.deposit_amount), row.borrower_id);
+    }
     return { refundedAmount: Number(row.deposit_amount) };
   });
 

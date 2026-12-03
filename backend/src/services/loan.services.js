@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const Loan = require("../models/loan.models");
+const EsewaService = require("./esewa.service");
 const AppError = require("../utils/appError");
 
 const STATUESE = ["active", "returned", "overdue"];
@@ -18,7 +19,7 @@ const STATUESE = ["active", "returned", "overdue"];
 const DEPOSIT_RATE = 0.2;
 const INSURANCE_RATE = 0.05;
 const DAYS_PER_WEEK = 7;
-const PAYMENT_METHODS = ["wallet", "card", "bank"];
+const PAYMENT_METHODS = ["wallet", "card", "bank", "esewa"];
 
 // Money is stored as DECIMAL(10,2): always keep two decimals, never floats.
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -142,10 +143,10 @@ const presentCharges = (loan) => ({
   per_day_charge: loan.per_day_charge ?? 0,
   rental_days: loan.rental_days ?? 0,
   rental_total: loan.rental_total ?? 0,
-  deposit_paid: loan.deposit_paid === true,
-  insurance_paid: loan.insurance_paid === true,
-  rental_paid: loan.rental_paid === true,
-  deposit_refunded: loan.deposit_refunded === true,
+  deposit_paid: Boolean(loan.deposit_paid),
+  insurance_paid: Boolean(loan.insurance_paid),
+  rental_paid: Boolean(loan.rental_paid),
+  deposit_refunded: Boolean(loan.deposit_refunded),
   deposit_paid_at: loan.deposit_paid_at ?? null,
   insurance_paid_at: loan.insurance_paid_at ?? null,
   rental_paid_at: loan.rental_paid_at ?? null,
@@ -159,9 +160,9 @@ const presentCharges = (loan) => ({
   refund_reference: loan.refund_reference ?? null,
   // How much the borrower still owes before the handover
   amount_due: round2(
-    (loan.deposit_paid === true ? 0 : (loan.deposit_amount ?? 0)) +
-      (loan.insurance_paid === true ? 0 : (loan.insurance_amount ?? 0)) +
-      (loan.rental_paid === true ? 0 : (loan.rental_total ?? 0)),
+    (Boolean(loan.deposit_paid) ? 0 : (loan.deposit_amount ?? 0)) +
+      (Boolean(loan.insurance_paid) ? 0 : (loan.insurance_amount ?? 0)) +
+      (Boolean(loan.rental_paid) ? 0 : (loan.rental_total ?? 0)),
   ),
 });
 
@@ -347,8 +348,12 @@ const payDeposit = async (loanId , user , body = {}) => {
         throw new AppError("The deposit for this loan is already paid", 409);
 
     const { method, reference } = normalizePayment(body);
-    if(!(await Loan.markDepositPaid(loan.id, method, reference)))
+    const result = await Loan.markDepositPaid(loan.id, method, reference);
+    if(!result.ok) {
+        if (result.reason === "insufficient_balance")
+            throw new AppError("Insufficient BorrowCircle wallet balance", 409);
         throw new AppError("The deposit was just paid, please refresh", 409);
+    }
 
     const updated = await Loan.findById(loan.id);
     return {
@@ -372,8 +377,12 @@ const payInsurance = async (loanId , user , body = {}) => {
         throw new AppError("Pay the deposit first so the insurance sits on top of it", 409);
 
     const { method, reference } = normalizePayment(body);
-    if(!(await Loan.markInsurancePaid(loan.id, method, reference)))
+    const result = await Loan.markInsurancePaid(loan.id, method, reference);
+    if(!result.ok) {
+        if (result.reason === "insufficient_balance")
+            throw new AppError("Insufficient BorrowCircle wallet balance", 409);
         throw new AppError("The insurance was just paid, please refresh", 409);
+    }
 
     const updated = await Loan.findById(loan.id);
     return {
@@ -403,8 +412,12 @@ const payRental = async (loanId , user , body = {}) => {
         throw new AppError("Pay the deposit first so the rental sits on top of it", 409);
 
     const { method, reference } = normalizePayment(body);
-    if(!(await Loan.markRentalPaid(loan.id, method, reference)))
+    const result = await Loan.markRentalPaid(loan.id, method, reference);
+    if(!result.ok) {
+        if (result.reason === "insufficient_balance")
+            throw new AppError("Insufficient BorrowCircle wallet balance", 409);
         throw new AppError("The rental was just paid, please refresh", 409);
+    }
 
     const updated = await Loan.findById(loan.id);
     return {
@@ -412,6 +425,111 @@ const payRental = async (loanId , user , body = {}) => {
         charges: presentCharges(updated),
         payment: { kind: "rental", amount: loan.rental_total, method, reference },
     };
+};
+
+// ---- eSewa Intent payments ----
+
+const resolveChargeForKind = (loan, kind) => {
+    if (kind === "deposit") {
+        if (loan.deposit_paid) throw new AppError("The deposit for this loan is already paid", 409);
+        if (Number(loan.deposit_amount) <= 0) throw new AppError("This loan has no deposit to pay", 409);
+        return Number(loan.deposit_amount);
+    }
+    if (kind === "insurance") {
+        if (loan.insurance_paid) throw new AppError("The insurance for this loan is already paid", 409);
+        if (!loan.deposit_paid) throw new AppError("Pay the deposit first so the insurance sits on top of it", 409);
+        if (Number(loan.insurance_amount) <= 0) throw new AppError("This loan has no insurance to pay", 409);
+        return Number(loan.insurance_amount);
+    }
+    if (kind === "rental") {
+        if (loan.rental_paid) throw new AppError("The rental charge for this loan is already paid", 409);
+        if (!loan.deposit_paid) throw new AppError("Pay the deposit first so the rental sits on top of it", 409);
+        if (Number(loan.rental_total) <= 0) throw new AppError("This loan has no rental charge to pay", 409);
+        return Number(loan.rental_total);
+    }
+    throw new AppError("Invalid payment kind. Must be deposit, insurance, or rental", 400);
+};
+
+const initiateEsewa = async (loanId, user, body = {}, originBaseUrl = "http://localhost:3000") => {
+    const loan = await load(loanId);
+    if (loan.borrower_id !== user.id)
+        throw new AppError("Only the borrower can initiate eSewa payment", 403);
+
+    const kind = String(body.kind || "deposit").trim().toLowerCase();
+    const amount = resolveChargeForKind(loan, kind);
+    const transactionUuid = `bc-loan-${loan.id}-${kind}-${Date.now()}`;
+
+    const booking = await EsewaService.initiateIntent({
+        amount,
+        transactionUuid,
+        callbackUrl: `${originBaseUrl}/api/loans/esewa/callback`,
+        redirectUrl: `${originBaseUrl}/api/loans/${loan.id}/esewa/callback`,
+        properties: {
+            customer_id: `USER-${user.id}`,
+            remarks: `BorrowCircle ${kind} for loan #${loan.id}`,
+        },
+    });
+
+    return {
+        loan_id: loan.id,
+        kind,
+        amount,
+        transaction_uuid: booking.transaction_uuid,
+        product_code: booking.product_code,
+        booking_id: booking.data.booking_id,
+        deeplink: booking.data.deeplink,
+        correlation_id: booking.data.correlation_id,
+        sandbox_fallback: Boolean(booking.sandbox_fallback),
+        message: booking.message,
+    };
+};
+
+const verifyEsewa = async (loanId, user, body = {}) => {
+    const loan = await load(loanId);
+    if (loan.borrower_id !== user.id)
+        throw new AppError("Only the borrower can verify eSewa payment", 403);
+
+    const kind = String(body.kind || "deposit").trim().toLowerCase();
+    resolveChargeForKind(loan, kind);
+
+    const bookingId = String(body.booking_id || "").trim();
+    const correlationId = String(body.correlation_id || "").trim();
+    if (!bookingId)
+        throw new AppError("booking_id is required to verify eSewa payment", 400);
+
+    const statusRes = await EsewaService.checkStatus({
+        bookingId,
+        correlationId,
+        transactionUuid: body.transaction_uuid,
+        allowTestConfirm: Boolean(body.allow_test_confirm),
+    });
+
+    const txStatus = String(statusRes?.data?.status || "").toUpperCase();
+    if (txStatus !== "SUCCESS") {
+        throw new AppError(
+            `eSewa payment not completed yet (status: ${txStatus || "UNKNOWN"})`,
+            409,
+        );
+    }
+
+    const reference =
+        statusRes?.data?.reference_code ||
+        statusRes?.data?.transaction_id ||
+        bookingId;
+
+    if (kind === "deposit") return payDeposit(loan.id, user, { method: "esewa", payment_reference: reference });
+    if (kind === "insurance") return payInsurance(loan.id, user, { method: "esewa", payment_reference: reference });
+    return payRental(loan.id, user, { method: "esewa", payment_reference: reference });
+};
+
+const cancelEsewa = async (loanId, user, body = {}) => {
+    const loan = await load(loanId);
+    if (loan.borrower_id !== user.id)
+        throw new AppError("Only the borrower can cancel eSewa payment", 403);
+
+    const bookingId = String(body.booking_id || "").trim();
+    if (!bookingId) throw new AppError("booking_id is required", 400);
+    return EsewaService.cancelIntent({ bookingId });
 };
 
 // Deposit goes back when the loan closes. The owner (or an admin) can also do
@@ -484,6 +602,17 @@ const handoverLoan = async (id , user , body = {}) => {
     if(loan.stage !== "awaiting_handover")
         throw new AppError(`This loan is already ${loan.stage.replace("_", " ")}`, 409);
 
+    // Require all non-zero loan charges to be settled before handover.
+    const unpaid = [];
+    if (Number(loan.deposit_amount || 0) > 0 && !loan.deposit_paid) unpaid.push("deposit");
+    if (Number(loan.insurance_amount || 0) > 0 && !loan.insurance_paid) unpaid.push("insurance");
+    if (Number(loan.rental_total || 0) > 0 && !loan.rental_paid) unpaid.push("rent");
+    if (unpaid.length > 0)
+        throw new AppError(
+            `Borrower must pay ${unpaid.join(", ")} before confirming handover`,
+            409,
+        );
+
     // The code the borrower showed a the meetup
     const code = String(body.code || "").trim();
     if(!code || code !== loan.handover_code)
@@ -537,6 +666,9 @@ module.exports = {
     payDeposit,
     payInsurance,
     payRental,
+    initiateEsewa,
+    verifyEsewa,
+    cancelEsewa,
     refundDeposit,
     getBorrowing,
     getLending,

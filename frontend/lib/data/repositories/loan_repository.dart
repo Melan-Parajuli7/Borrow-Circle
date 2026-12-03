@@ -53,4 +53,20 @@ abstract class LoanRepository {
 
   /// Refunds the deposit (owner or admin, once the item is back).
   Future<LoanModel> refundDeposit(int loanId, {String? reference});
+
+  /// Books an eSewa Intent payment for [kind] (`deposit`, `insurance`, or `rental`).
+  Future<Map<String, dynamic>> initiateEsewa(int loanId, String kind);
+
+  /// Verifies an eSewa Intent booking and settles the matching loan charge.
+  Future<LoanModel> verifyEsewa(
+    int loanId, {
+    required String kind,
+    required String bookingId,
+    String? correlationId,
+    String? transactionUuid,
+    bool allowTestConfirm = false,
+  });
+
+  /// Cancels an uncompleted eSewa Intent booking.
+  Future<void> cancelEsewa(int loanId, String bookingId);
 }

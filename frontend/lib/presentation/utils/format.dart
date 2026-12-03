@@ -102,6 +102,13 @@ class Fmt {
     return amount < 0 ? '-Rs $text' : 'Rs $text';
   }
 
+  /// "1,234" — plain thousands-separated number for counters and chips.
+  static String count(int n) =>
+      n.abs().toString().replaceAllMapped(
+        RegExp(r'(\d)(?=(\d{3})+$)'),
+        (m) => '${m[1]},',
+      );
+
   /// "Rs 1,250" without the decimals, for tight spaces like chips.
   static String moneyShort(num amount) =>
       'Rs ${amount.abs().toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},')}';

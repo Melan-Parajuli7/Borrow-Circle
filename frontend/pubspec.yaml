@@ -83,6 +83,8 @@ flutter:
   assets:
     - assets/images/first_ui.jpg
     - assets/icons/borrowcircle_icon.jpeg
+    - assets/images/login-campus.jpg
+    - assets/images/borrowcircle-logo.jpeg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

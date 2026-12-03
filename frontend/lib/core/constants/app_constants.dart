@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// Central location for all application-wide constants.
 ///
 /// Holds the backend base URL, API endpoint paths, and local storage keys.
@@ -7,11 +9,17 @@ class AppConstants {
 
   /// Base URL of the Node.js Express backend.
   ///
+  /// On the web the browser talks to `localhost`, while the Android emulator
+  /// reaches the host through `10.0.2.2`. Mobile targets keep the emulator
+  /// address so nothing changes for the phone app.
+  ///
   /// - Android emulator: `http://10.0.2.2:3000` (default)
   /// - iOS simulator:    `http://localhost:5000`
   /// - Physical device:  your computer's LAN IP, e.g.
   ///   `http://192.168.x.x:3000`
-  static const String baseUrl = "http://10.0.2.2:3000";
+  /// - Flutter web:      `http://localhost:3000`
+  static const String baseUrl =
+      kIsWeb ? 'http://localhost:3000' : 'http://10.0.2.2:3000';
 
   /// Base path for all API endpoints.
   static const String apiPrefix = '/api';
@@ -61,6 +69,39 @@ class AppConstants {
   static String chatReadEndpoint(int id) => '/chats/$id/read';
   static String startLoanChatEndpoint(int loanId) => '/chats/loan/$loanId';
   static const String startAdminChatEndpoint = '/chats/admin';
+
+  // ---- admin endpoints (Flutter web admin only) ----
+  /// Dashboard counters.
+  static const String adminDashboardStatsEndpoint = '/admin/dashboard/stats';
+
+  /// User management.
+  static const String adminUsersEndpoint = '/admin/users';
+  static String adminUserEndpoint(int id) => '/admin/users/$id';
+  static String adminUserRoleEndpoint(int id) => '/admin/users/$id/role';
+
+  /// Item management.
+  static const String adminItemsEndpoint = '/admin/items';
+  static String adminItemEndpoint(int id) => '/admin/items/$id';
+
+  /// Borrow request management.
+  static const String adminRequestsEndpoint = '/admin/requests';
+  static String adminRequestEndpoint(int id) => '/admin/requests/$id';
+  static String adminApproveRequestEndpoint(int id) =>
+      '/admin/requests/$id/approve';
+  static String adminRejectRequestEndpoint(int id) =>
+      '/admin/requests/$id/reject';
+
+  /// Loan management (read-only for admins).
+  static const String adminLoansEndpoint = '/admin/loans';
+
+  /// Review management.
+  static const String adminReviewsEndpoint = '/admin/reviews';
+  static String adminReviewEndpoint(int id) => '/admin/reviews/$id';
+
+  /// Admin support chats.
+  static const String adminSupportChatsEndpoint = '/admin/support-chats';
+  static String adminSupportChatMessagesEndpoint(int id) =>
+      '/admin/support-chats/$id/messages';
 
   /// SharedPreferences key under which the JWT access token is stored.
   static const String tokenKey = 'accessToken';

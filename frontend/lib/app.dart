@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'presentation/theme/app_theme.dart';
 import 'presentation/routes/app_routes.dart';
 import 'presentation/routes/admin_routes.dart';
+import 'presentation/screens/admin/admin_login_screen.dart';
 import 'presentation/viewmodels/account_viewmodel.dart';
 
 /// Root [StatelessWidget] of the BorrowCircle app.
@@ -61,6 +62,14 @@ class BorrowCircleApp extends StatelessWidget {
             },
             // Fallback for any route not declared in [AppRoutes.routes].
             onGenerateRoute: (settings) {
+              // The admin dashboard root redirects to the admin login screen;
+              // the login screen itself redirects already-signed-in admins
+              // straight to the dashboard.
+              if (settings.name == AdminRoutes.root) {
+                return MaterialPageRoute(
+                  builder: (_) => const AdminLoginScreen(),
+                );
+              }
               return MaterialPageRoute(
                 builder: (_) =>
                     const Scaffold(body: Center(child: Text('Page not found'))),

@@ -26,6 +26,9 @@ import '../screens/admin/admin_users_screen.dart';
 class AdminRoutes {
   AdminRoutes._();
 
+  /// Admin dashboard root — redirects to the admin login screen.
+  static const String root = '/admin';
+
   /// Public admin login screen (session restore included).
   static const String login = '/admin/login';
 

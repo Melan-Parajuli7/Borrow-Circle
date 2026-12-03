@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,13 +26,16 @@ class ApiClient {
   ///
   /// The [client] is used for every request. Token persistence is handled by
   /// [prefs] (a [SharedPreferences] instance).
-  ApiClient(this._client, this._prefs);
+  ApiClient(this._client, this._prefs, {bool? isWeb})
+    : _isWeb = isWeb ?? kIsWeb;
 
   /// Underlying HTTP client used to make network requests.
   final http.Client _client;
 
   /// SharedPreferences instance used to retrieve the stored authentication token.
   final SharedPreferences _prefs;
+
+  final bool _isWeb;
 
   /// Timeout applied to every request.
   static const Duration _timeout = Duration(seconds: 20);
@@ -145,16 +149,22 @@ class ApiClient {
     final headers = <String, String>{};
     if (json) headers['Content-Type'] = 'application/json';
 
-    final cookies = <String>[];
-    final accessToken = _prefs.getString(AppConstants.tokenKey) ?? '';
-    final refreshToken = _prefs.getString(AppConstants.refreshTokenKey) ?? '';
-    if (accessToken.isNotEmpty) {
-      cookies.add('accessToken=$accessToken');
+    // On web the browser sends the httpOnly auth cookies automatically (the
+    // client is created with `withCredentials = true`), and setting a manual
+    // `Cookie` header is forbidden by the browser. On mobile there is no
+    // cookie jar, so we attach the tokens we persisted in SharedPreferences.
+    if (!_isWeb) {
+      final cookies = <String>[];
+      final accessToken = _prefs.getString(AppConstants.tokenKey) ?? '';
+      final refreshToken = _prefs.getString(AppConstants.refreshTokenKey) ?? '';
+      if (accessToken.isNotEmpty) {
+        cookies.add('accessToken=$accessToken');
+      }
+      if (refreshToken.isNotEmpty) {
+        cookies.add('refreshToken=$refreshToken');
+      }
+      if (cookies.isNotEmpty) headers['Cookie'] = cookies.join('; ');
     }
-    if (refreshToken.isNotEmpty) {
-      cookies.add('refreshToken=$refreshToken');
-    }
-    if (cookies.isNotEmpty) headers['Cookie'] = cookies.join('; ');
     return headers;
   }
 
@@ -210,6 +220,14 @@ class ApiClient {
     await _prefs.remove(AppConstants.refreshTokenKey);
   }
 
+  /// Rotates the access token using the stored refresh cookie / token.
+  ///
+  /// Returns `true` when a new access token was issued (the browser or
+  /// [SharedPreferences] now holds it), `false` when there is no usable
+  /// refresh session — for example the cookies were cleared or the refresh
+  /// token expired.
+  Future<bool> refreshSession() async => _refresh();
+
   /// Core request execution with automatic token refresh and error handling.
   ///
   /// [send] is the callback that performs the actual HTTP call. When
@@ -226,7 +244,7 @@ class ApiClient {
       // Handle token expiration
       if (res.statusCode == 401 &&
           refreshOn401 &&
-          _prefs.getString(AppConstants.refreshTokenKey) != null) {
+          (_isWeb || _prefs.getString(AppConstants.refreshTokenKey) != null)) {
         if (await _refresh()) {
           res = await send().timeout(_timeout);
           await _saveCookies(res);

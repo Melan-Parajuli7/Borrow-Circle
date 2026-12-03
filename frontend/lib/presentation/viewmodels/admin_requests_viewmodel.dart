@@ -51,15 +51,19 @@ class AdminRequestsViewModel extends BaseViewModel {
   bool get hasActiveFilters => _status != null || _search.isNotEmpty;
 
   /// Loads the first page of requests.
-  Future<void> load() async {
+  Future<void> load() async => goToPage(1);
+
+  /// Loads a specific 1-based [page] of requests, replacing the current rows.
+  Future<void> goToPage(int page) async {
+    final target = page < 1 ? 1 : page;
     await runWithLoading(() async {
-      _page = 1;
       final result = await _repository.getRequests(
         status: _status,
         search: _search.isEmpty ? null : _search,
-        page: 1,
+        page: target,
         limit: _limit,
       );
+      _page = target;
       _requests
         ..clear()
         ..addAll(result.data);
@@ -132,6 +136,7 @@ class AdminRequestsViewModel extends BaseViewModel {
       final updated = await _repository.approveRequest(requestId);
       final index = _requests.indexWhere((r) => r.id == requestId);
       if (index != -1) _requests[index] = updated;
+      if (_selected?.id == requestId) _selected = updated;
       return updated;
     });
   }
@@ -144,6 +149,7 @@ class AdminRequestsViewModel extends BaseViewModel {
       final updated = await _repository.rejectRequest(requestId);
       final index = _requests.indexWhere((r) => r.id == requestId);
       if (index != -1) _requests[index] = updated;
+      if (_selected?.id == requestId) _selected = updated;
       return updated;
     });
   }

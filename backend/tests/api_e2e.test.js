@@ -105,7 +105,7 @@ before(async () => {
     email: `e2e_admin_${TAG}@study.beds.ac.uk`,
     password: hash,
   });
-  await pool.query(`UPDATE users SET role='admin' WHERE id=$1`, [admin.id]);
+  await pool.query(`UPDATE users SET role='admin' WHERE id = ?`, [admin.id]);
 });
 
 after(async () => {

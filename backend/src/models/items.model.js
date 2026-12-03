@@ -1,169 +1,192 @@
 const { pool } = require("../config/db.config");
 
-// The prices the lister set for this item. They are copied onto the loan when
-// it is created, so changing them later never touches a running loan.
-const PRICING_SELECT = `
-  COALESCE(i.item_value, 0)::float8 AS item_value,
-  COALESCE(i.deposit_amount, 0)::float8 AS deposit_amount,
-  COALESCE(i.per_day_charge, 0)::float8 AS per_day_charge,
-  COALESCE(i.insurance_amount, 0)::float8 AS insurance_amount,
-  i.insurance_type,
-`;
+// SQLite: booleans are 0/1, dates are TEXT, no casts needed.
 
 const ITEM_SELECT = `
-  i.id, i.title, i.description, i.image_url, i.category, i.condition,
-  i.owner_id, i.is_group_item, i.group_name, i.is_available,
-  i.created_at, i.updated_at,
-  ${PRICING_SELECT}
-  EXISTS (
-    SELECT 1 FROM loans l
-     WHERE l.item_id = i.id
-       AND l.handed_over_at IS NOT NULL
-       AND l.returned_at IS NULL
-  ) AS is_on_loan,
-  u.full_name AS owner_name, u.avatar AS owner_avatar
+    i.id, i.title, i.description, i.category, i.condition, i.image_url,
+    i.is_group_item, i.group_name, i.is_available, i.owner_id,
+    i.item_value, i.deposit_amount, i.per_day_charge,
+    i.insurance_amount, i.insurance_type,
+    i.created_at, i.updated_at,
+    u.full_name AS owner_name, u.avatar AS owner_avatar
 `;
 
-// The loan that currently has this item out, if any. Only the dates and the
-// borrower's name are exposed: enough for the item page to say when the item
-// comes back, without leaking the payment state of somebody else's loan.
-const findActiveLoan = async (itemId) => {
-  const { rows } = await pool.query(
-    `SELECT l.id,
-            to_char(l.start_date, 'YYYY-MM-DD') AS start_date,
-            to_char(l.end_date,   'YYYY-MM-DD') AS end_date,
-            CASE
-              WHEN l.status = 'overdue' OR l.end_date < CURRENT_DATE THEN 'overdue'
-              ELSE 'on_loan'
-            END AS stage,
-            b.full_name AS borrower_name
-        FROM loans l
-        JOIN users b ON b.id = l.borrower_id
-       WHERE l.item_id = $1
-         AND l.handed_over_at IS NOT NULL
-         AND l.returned_at IS NULL
-       ORDER BY l.handed_over_at DESC
-       LIMIT 1`,
-    [itemId],
-  );
-  return rows[0] ?? null;
-};
+const ITEM_FROM = `
+  FROM items i
+  JOIN users u ON u.id = i.owner_id
+`;
 
-const findById = async (id) => {
-  const { rows } = await pool.query(
-    `SELECT ${ITEM_SELECT}
-      FROM items i
-      JOIN users u ON u.id = i.owner_id
-      WHERE i.id = $1`,
-    [id]
-  );
-  const item = rows[0];
-  if (item) item.active_loan = await findActiveLoan(item.id);
-  return item;
-};
+const toBool = (v) => (v ? 1 : 0);
+
+const formatItem = (row) =>
+  row
+    ? {
+        ...row,
+        is_group_item: Boolean(row.is_group_item),
+        is_available: Boolean(row.is_available),
+      }
+    : row;
 
 const create = async ({
-  title, description, image_url, category, condition, item_value,
-  deposit_amount, per_day_charge, insurance_amount, insurance_type,
-  owner_id, is_group_item, group_name,
+  title,
+  description,
+  category,
+  condition,
+  image_url,
+  is_group_item,
+  group_name,
+  owner_id,
+  item_value,
+  deposit_amount,
+  per_day_charge,
+  insurance_amount,
+  insurance_type,
 }) => {
-  const { rows } = await pool.query(
+  const { rows } = await pool.insert(
     `INSERT INTO items
-       (title, description, image_url, category, condition, owner_id, is_group_item, group_name,
-        item_value, deposit_amount, per_day_charge, insurance_amount, insurance_type)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-      RETURNING id`,
+       (title, description, category, condition, image_url, is_group_item, group_name,
+        owner_id, item_value, deposit_amount, per_day_charge, insurance_amount, insurance_type)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      title, description, image_url, category, condition, owner_id, is_group_item, group_name,
+      title,
+      description ?? null,
+      category ?? null,
+      condition ?? "good",
+      image_url ?? null,
+      toBool(is_group_item),
+      group_name ?? null,
+      owner_id,
       item_value ?? 0,
-      deposit_amount ?? 0, per_day_charge ?? 0, insurance_amount ?? 0,
+      deposit_amount ?? 0,
+      per_day_charge ?? 0,
+      insurance_amount ?? 0,
       insurance_type ?? "per_loan",
-    ]
+    ],
   );
   return findById(rows[0].id);
 };
 
-const findAll = async ({ search, category, condition, available, ownerId, limit, offset }) => {
-  const where = [];
-  const values = [];
-
-  if (search) {
-    values.push(`%${search}%`);
-    where.push(`(i.title ILIKE $${values.length} OR i.description ILIKE $${values.length})`);
-  }
-  if (category) {
-    values.push(category);
-    where.push(`i.category = $${values.length}`);
-  }
-  if (condition) {
-    values.push(condition);
-    where.push(`i.condition = $${values.length}`);
-  }
-  if (available !== undefined) {
-    values.push(available);
-    where.push(`i.is_available = $${values.length}`);
-  }
-  if (ownerId) {
-    values.push(ownerId);
-    where.push(`i.owner_id = $${values.length}`);
-  }
-
-  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-
-  const countResult = await pool.query(
-    `SELECT COUNT(*)::int AS total FROM items i ${whereSql}`,
-    values
-  );
-
+const findById = async (id) => {
   const { rows } = await pool.query(
-    `SELECT ${ITEM_SELECT}
-      FROM items i
-      JOIN users u ON u.id = i.owner_id
-      ${whereSql}
-      ORDER BY i.created_at DESC
-      LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
-    [...values, limit, offset]
+    `SELECT ${ITEM_SELECT} ${ITEM_FROM} WHERE i.id = ?`,
+    [id],
   );
-
-  return { items: rows, total: countResult.rows[0].total };
+  return formatItem(rows[0]);
 };
 
-const UPDATABLE = [
-  "title", "description", "image_url", "category", "condition",
-  "is_group_item", "group_name", "is_available",
-  "item_value", "deposit_amount", "per_day_charge", "insurance_amount", "insurance_type",
-];
+const findAll = async ({
+  search,
+  category,
+  condition,
+  available,
+  ownerId,
+  limit = 10,
+  offset = 0,
+} = {}) => {
+  const params = [];
+  let where = "TRUE";
 
+  if (search) {
+    params.push(`%${search}%`);
+    where += ` AND (i.title LIKE ? OR i.description LIKE ?)`;
+    params.push(`%${search}%`);
+  }
+  if (category) {
+    params.push(category);
+    where += ` AND i.category = ?`;
+  }
+  if (condition) {
+    params.push(condition);
+    where += ` AND i.condition = ?`;
+  }
+  if (available !== undefined) {
+    params.push(toBool(available));
+    where += ` AND i.is_available = ?`;
+  }
+  if (ownerId) {
+    params.push(ownerId);
+    where += ` AND i.owner_id = ?`;
+  }
+
+  const count = await pool.query(
+    `SELECT COUNT(*) AS total ${ITEM_FROM} WHERE ${where}`,
+    params,
+  );
+  const { rows } = await pool.query(
+    `SELECT ${ITEM_SELECT} ${ITEM_FROM}
+       WHERE ${where}
+       ORDER BY i.created_at DESC
+       LIMIT ? OFFSET ?`,
+    [...params, limit, offset],
+  );
+  return { items: rows.map(formatItem), total: count.rows[0].total };
+};
+
+// Only the owner or an admin may change or delete an item
 const update = async (id, data) => {
-  const sets = [];
-  const values = [];
+  const fields = [];
+  const params = [];
 
-  for (const field of UPDATABLE) {
-    if (data[field] !== undefined) {
-      values.push(data[field]);
-      sets.push(`${field} = $${values.length}`);
+  const map = {
+    title: "title",
+    description: "description",
+    category: "category",
+    condition: "condition",
+    image_url: "image_url",
+    group_name: "group_name",
+    item_value: "item_value",
+    deposit_amount: "deposit_amount",
+    per_day_charge: "per_day_charge",
+    insurance_amount: "insurance_amount",
+    insurance_type: "insurance_type",
+  };
+
+  for (const [key, col] of Object.entries(map)) {
+    if (data[key] !== undefined) {
+      params.push(data[key]);
+      fields.push(`${col} = ?`);
     }
   }
-  if (sets.length === 0) return findById(id);
+  // is_group_item and is_available are stored as 0/1
+  if (data.is_group_item !== undefined) {
+    params.push(toBool(data.is_group_item));
+    fields.push("is_group_item = ?");
+  }
+  if (data.is_available !== undefined) {
+    params.push(toBool(data.is_available));
+    fields.push("is_available = ?");
+  }
 
-  values.push(id);
+  if (fields.length === 0) return findById(id);
+
+  params.push(id);
   await pool.query(
-    `UPDATE items SET ${sets.join(", ")} WHERE id = $${values.length}`,
-    values
+    `UPDATE items SET ${fields.join(", ")}, updated_at = datetime('now') WHERE id = ?`,
+    params,
   );
   return findById(id);
 };
 
 const remove = async (id) => {
-  await pool.query("DELETE FROM items WHERE id = $1", [id]);
+  const { rowCount } = await pool.query(`DELETE FROM items WHERE id = ?`, [id]);
+  return rowCount > 0;
 };
 
-const hasActiveLoan = async (id) => {
+const hasActiveLoan = async (itemId) => {
   const { rows } = await pool.query(
-    "SELECT 1 FROM loans WHERE item_id = $1 AND status IN ('active', 'overdue') LIMIT 1",
-    [id]
+    `SELECT 1 FROM loans
+      WHERE item_id = ? AND handed_over_at IS NOT NULL AND returned_at IS NULL
+      LIMIT 1`,
+    [itemId],
   );
   return rows.length > 0;
 };
 
-module.exports = { create, findById, findAll, update, remove, hasActiveLoan };
+module.exports = {
+  create,
+  findById,
+  findAll,
+  update,
+  remove,
+  hasActiveLoan,
+};

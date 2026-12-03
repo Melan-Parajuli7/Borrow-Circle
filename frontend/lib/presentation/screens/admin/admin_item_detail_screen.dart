@@ -9,10 +9,10 @@ import '../../widgets/admin/admin_badge.dart';
 import '../../widgets/admin/admin_detail_card.dart';
 import '../../widgets/admin/admin_gate.dart';
 import '../../widgets/admin/admin_layout.dart';
+import '../../widgets/admin/admin_page_header.dart';
 import '../../widgets/app_widgets.dart';
 
-/// Detail of one listing: read-only fields plus delete. Mirrors the React
-/// `/items/:id` page.
+/// Detail of one listing: read-only fields plus delete.
 class AdminItemDetailScreen extends StatelessWidget {
   const AdminItemDetailScreen({super.key});
 
@@ -38,9 +38,10 @@ class _ItemDetailBodyState extends State<_ItemDetailBody> {
   @override
   void initState() {
     super.initState();
-    // The list screen navigates here with the id; load the single record for
-    // direct URL visits too.
-    context.read<AdminItemsViewModel>().loadItem(widget.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<AdminItemsViewModel>().loadItem(widget.id);
+    });
   }
 
   Future<void> _delete() async {
@@ -92,174 +93,258 @@ class _ItemDetailBodyState extends State<_ItemDetailBody> {
     final vm = context.watch<AdminItemsViewModel>();
     final item = vm.selectedItem;
     final scheme = Theme.of(context).colorScheme;
+    final narrow = MediaQuery.sizeOf(context).width < 680;
+    final pad = narrow ? 16.0 : 28.0;
 
     return SafeArea(
       child: Column(
         children: [
-          const ScreenHeader(title: 'Listing', showBack: true),
+          AdminPageHeader(
+            title: item?.title ?? 'Listing',
+            subtitle: item == null
+                ? 'Loading listing…'
+                : '#${item.id} · Listed by ${item.ownerName}',
+            showBack: true,
+            badge: item == null
+                ? null
+                : AdminBadge(
+                    status: item.isOnLoan
+                        ? 'on_loan'
+                        : (item.isAvailable ? 'available' : 'unavailable'),
+                    showDot: true,
+                  ),
+            trailing: AdminRefreshButton(
+              loading: vm.isLoading,
+              onPressed: () => vm.loadItem(widget.id),
+            ),
+          ),
           Expanded(
             child: item == null
-                ? const Center(child: CircularProgressIndicator())
+                ? (vm.error != null
+                    ? ErrorState(
+                        message: vm.error!,
+                        onRetry: () => vm.loadItem(widget.id),
+                      )
+                    : const Center(child: CircularProgressIndicator()))
                 : SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '#${item.id}  ·  by ${item.ownerName}',
-                          style: TextStyle(color: scheme.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 20),
-                        if (item.imageUrl != null) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Image.network(
-                              '${AppStatic.host}${item.imageUrl}',
-                              height: 200,
-                              width: double.infinity,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                height: 200,
-                                color: scheme.surfaceContainer,
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  color: scheme.onSurfaceVariant,
-                                  size: 48,
+                    padding: EdgeInsets.fromLTRB(pad, 20, pad, 28),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 960),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final twoCol = constraints.maxWidth >= 760;
+
+                            final leftCol = Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (item.imageUrl != null) ...[
+                                  Container(
+                                    decoration: BoxDecoration(
+                                      color: scheme.surface,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: scheme.outlineVariant,
+                                      ),
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: NetImage(
+                                      url: AppStatic.imageUrl(item.imageUrl),
+                                      height: 240,
+                                      width: double.infinity,
+                                      radius: 0,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                ],
+                                AdminDetailCard(
+                                  title: 'Listing details',
+                                  icon: Icons.inventory_2_outlined,
+                                  rows: [
+                                    AdminDetailRow(
+                                      label: 'Description',
+                                      value: Text(
+                                        (item.description == null ||
+                                                item.description!.trim().isEmpty)
+                                            ? '—'
+                                            : item.description!,
+                                      ),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Category',
+                                      value: Text(item.category ?? 'Other'),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Condition',
+                                      value: AdminBadge(status: item.condition),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Owner',
+                                      value: Text(item.ownerName),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Availability',
+                                      value: AdminBadge(
+                                        status: item.isAvailable
+                                            ? 'available'
+                                            : 'unavailable',
+                                        showDot: true,
+                                      ),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Group item',
+                                      value: Text(
+                                        item.isGroupItem
+                                            ? 'Yes (${item.groupName ?? ''})'
+                                            : 'No',
+                                      ),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'On loan',
+                                      value: AdminBadge(
+                                        status: item.isOnLoan
+                                            ? 'on_loan'
+                                            : 'user',
+                                        textOverride:
+                                            item.isOnLoan ? 'Yes' : 'No',
+                                      ),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Created',
+                                      value: Text(
+                                        item.createdAt == null
+                                            ? '—'
+                                            : Fmt.day(
+                                                item.createdAt!.toIso8601String(),
+                                              ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                        ],
-                        AdminDetailCard(
-                          rows: [
-                            AdminDetailRow(
-                              label: 'Description',
-                              value: Text(
-                                item.description ?? '—',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Category',
-                              value: Text(
-                                item.category ?? 'Other',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Condition',
-                              value: AdminBadge(status: item.condition),
-                            ),
-                            AdminDetailRow(
-                              label: 'Owner',
-                              value: Text(
-                                item.ownerName,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Availability',
-                              value: AdminBadge(
-                                status: item.isAvailable ? 'available' : 'unavailable',
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Group item',
-                              value: Text(
-                                item.isGroupItem ? 'Yes (${item.groupName ?? ''})' : 'No',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'On loan',
-                              value: Text(
-                                item.isOnLoan ? 'Yes' : 'No',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Created',
-                              value: Text(
-                                item.createdAt == null
-                                    ? '—'
-                                    : '${Fmt.day(item.createdAt!.toIso8601String())}',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                          ],
+                              ],
+                            );
+
+                            final rightCol = Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                AdminDetailCard(
+                                  title: 'Pricing & protection',
+                                  icon: Icons.payments_outlined,
+                                  rows: [
+                                    AdminDetailRow(
+                                      label: 'Item value',
+                                      value: Text(Fmt.money(item.itemValue)),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Deposit',
+                                      value: Text(Fmt.money(item.depositAmount)),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Per day charge',
+                                      value: Text(Fmt.money(item.perDayCharge)),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Insurance',
+                                      value: Text(Fmt.money(item.insuranceAmount)),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Insurance basis',
+                                      value: Text(
+                                        AppStatic.pretty(item.insuranceType),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                Container(
+                                  padding: const EdgeInsets.all(18),
+                                  decoration: BoxDecoration(
+                                    color: scheme.errorContainer.withValues(
+                                      alpha: 0.35,
+                                    ),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: scheme.error.withValues(alpha: 0.3),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.warning_amber_rounded,
+                                            size: 18,
+                                            color: scheme.error,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            'Moderation',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: scheme.error,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Removing this listing permanently deletes the item and its uploaded image.',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.4,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      SizedBox(
+                                        height: 44,
+                                        child: FilledButton.icon(
+                                          onPressed:
+                                              vm.isLoading ? null : _delete,
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: scheme.error,
+                                            foregroundColor: scheme.onError,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 18,
+                                          ),
+                                          label: const Text('Delete listing'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+
+                            if (twoCol) {
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 6, child: leftCol),
+                                  const SizedBox(width: 18),
+                                  Expanded(flex: 5, child: rightCol),
+                                ],
+                              );
+                            }
+                            return Column(
+                              children: [
+                                leftCol,
+                                const SizedBox(height: 16),
+                                rightCol,
+                              ],
+                            );
+                          },
                         ),
-                        const SizedBox(height: 20),
-                        Text(
-                          'Pricing',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        AdminDetailCard(
-                          rows: [
-                            AdminDetailRow(
-                              label: 'Item value',
-                              value: Text(
-                                Fmt.money(item.itemValue),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Deposit',
-                              value: Text(
-                                Fmt.money(item.depositAmount),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Per day charge',
-                              value: Text(
-                                Fmt.money(item.perDayCharge),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Insurance',
-                              value: Text(
-                                Fmt.money(item.insuranceAmount),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Insurance basis',
-                              value: Text(
-                                AppStatic.pretty(item.insuranceType),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 56,
-                          child: FilledButton(
-                            onPressed: vm.isLoading ? null : _delete,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: scheme.error,
-                            ),
-                            child: const Text('Delete listing'),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
           ),

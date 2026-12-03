@@ -35,8 +35,8 @@ async function findTestUsers(tags) {
   const ids = new Set();
   for (const tag of tags) {
     const { rows } = await pool.query(
-      `SELECT id FROM users WHERE email LIKE $1 OR full_name LIKE $1`,
-      [`%${tag}%`],
+      `SELECT id FROM users WHERE email LIKE ? OR full_name LIKE ?`,
+      [`%${tag}%`, `%${tag}%`],
     );
     for (const row of rows) ids.add(row.id);
   }
@@ -57,6 +57,8 @@ async function purgeTestData(options = {}) {
   const all = [...new Set([...(options.ids ?? []), ...ids])];
   if (!all.length) return { removed: 0 };
 
+  const placeholders = all.map(() => "?").join(",");
+
   // Conversations go first, deliberately: `conversations.loan_id` and
   // `.item_id` are ON DELETE SET NULL, so removing a loan or an item first
   // would turn a loan/item thread into a bare "support" thread and collide
@@ -64,15 +66,15 @@ async function purgeTestData(options = {}) {
   // that intermediate state from ever existing.
   await pool.query(
     `DELETE FROM conversations
-      WHERE participant1_id = ANY($1) OR participant2_id = ANY($1)`,
-    [all],
+      WHERE participant1_id IN (${placeholders}) OR participant2_id IN (${placeholders})`,
+    [...all, ...all],
   );
 
   // Everything else — items, loans, requests, reviews, tokens, and any
   // conversation left over — hangs off the user rows with ON DELETE CASCADE.
   const { rowCount } = await pool.query(
-    `DELETE FROM users WHERE id = ANY($1)`,
-    [all],
+    `DELETE FROM users WHERE id IN (${placeholders})`,
+    all,
   );
 
   return { removed: rowCount };

@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// The deposit / insurance quote for a loan or a borrow request.
 ///
 /// Comes from `GET /api/loans/:id/charges` or `GET /api/requests/:id/charges`.
@@ -100,10 +102,10 @@ class LoanCharges {
     perDayCharge: _num(j['per_day_charge']),
     rentalDays: _int(j['rental_days']),
     rentalTotal: _num(j['rental_total']),
-    rentalPaid: j['rental_paid'] as bool? ?? false,
-    depositPaid: j['deposit_paid'] as bool? ?? false,
-    insurancePaid: j['insurance_paid'] as bool? ?? false,
-    depositRefunded: j['deposit_refunded'] as bool? ?? false,
+    rentalPaid: parseBool(j['rental_paid']),
+    depositPaid: parseBool(j['deposit_paid']),
+    insurancePaid: parseBool(j['insurance_paid']),
+    depositRefunded: parseBool(j['deposit_refunded']),
     depositMethod: j['deposit_method'] as String?,
     insuranceMethod: j['insurance_method'] as String?,
     depositReference: j['deposit_reference'] as String?,

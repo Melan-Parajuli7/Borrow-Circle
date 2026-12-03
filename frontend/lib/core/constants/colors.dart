@@ -87,13 +87,27 @@ extension StatusColorsX on ColorScheme {
       case 'on_loan':
       case 'active':
       case 'returned':
+      case 'available':
+      case 'new':
+      case 'like_new':
+      case 'good':
+      case 'read':
+        return (primaryContainer, primary);
+      case 'admin':
         return (primaryContainer, primary);
       case 'pending':
       case 'awaiting_handover':
+      case 'borrowed':
+      case 'fair':
+      case 'unread':
         return (tertiaryContainer, onTertiaryContainer);
       case 'rejected':
       case 'overdue':
+      case 'suspended':
+      case 'poor':
         return (errorContainer, error);
+      case 'unavailable':
+      case 'user':
       default: // cancelled, unknown
         return (surfaceContainer, onSurfaceVariant);
     }

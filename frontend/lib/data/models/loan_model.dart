@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// Loan model representing a borrowing/lending transaction.
 ///
 /// Contains loan details, participants, dates, status, and handover information.
@@ -195,13 +197,13 @@ class LoanModel {
     perDayCharge: _toDouble(j['per_day_charge']),
     rentalDays: _toInt(j['rental_days']),
     rentalTotal: _toDouble(j['rental_total']),
-    rentalPaid: j['rental_paid'] as bool? ?? false,
+    rentalPaid: parseBool(j['rental_paid']),
     rentalMethod: j['rental_method'] as String?,
     rentalReference: j['rental_reference'] as String?,
     rentalPaidAt: DateTime.tryParse('${j['rental_paid_at']}'),
-    depositPaid: j['deposit_paid'] as bool? ?? false,
-    insurancePaid: j['insurance_paid'] as bool? ?? false,
-    depositRefunded: j['deposit_refunded'] as bool? ?? false,
+    depositPaid: parseBool(j['deposit_paid']),
+    insurancePaid: parseBool(j['insurance_paid']),
+    depositRefunded: parseBool(j['deposit_refunded']),
     depositMethod: j['deposit_method'] as String?,
     insuranceMethod: j['insurance_method'] as String?,
     depositReference: j['deposit_reference'] as String?,

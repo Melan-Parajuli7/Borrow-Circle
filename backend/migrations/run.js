@@ -1,29 +1,27 @@
-// Runs a migration file against the database.
-// Usage:  node migrations/run.js migrations/add_chat_system.sql
+// Runs the SQLite schema then the seed data.
+// Usage:  node migrations/run.js
 const fs = require("fs");
 const path = require("path");
-const { pool } = require("../src/config/db.config");
+const { db } = require("../src/config/db.config");
 
 const run = async () => {
-  const file = path.resolve(
-    process.argv[2] || path.join(__dirname, "add_chat_system.sql"),
-  );
-
-  if (!fs.existsSync(file)) {
-    console.error(`Migration file not found: ${file}`);
+  const schemaPath = path.join(__dirname, "schema.sql");
+  if (!fs.existsSync(schemaPath)) {
+    console.error(`Schema file not found: ${schemaPath}`);
     process.exit(1);
   }
 
-  const sql = fs.readFileSync(file, "utf8");
   try {
-    await pool.query(sql); // one multi-statement call: all-or-nothing
-    console.log(`Migration applied: ${path.basename(file)}`);
+    db.exec(fs.readFileSync(schemaPath, "utf8")); // multi-statement, all-or-nothing
+    console.log(`Schema applied: ${path.basename(schemaPath)}`);
   } catch (err) {
-    console.error("Migration failed:", err.message);
+    console.error("Schema failed:", err.message);
     process.exitCode = 1;
-  } finally {
-    await pool.end();
+    return;
   }
+
+  // Seed runs in its own process so it can use async bcrypt hashing.
+  require("./seed");
 };
 
 run();

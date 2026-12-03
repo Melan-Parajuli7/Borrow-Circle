@@ -2,19 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_static.dart';
-import '../../../core/constants/colors.dart';
 import '../../../data/models/admin_item.dart';
 import '../../../presentation/routes/admin_routes.dart';
+import '../../../presentation/utils/format.dart';
 import '../../viewmodels/admin_items_viewmodel.dart';
 import '../../widgets/admin/admin_badge.dart';
+import '../../widgets/admin/admin_cell_main.dart';
 import '../../widgets/admin/admin_data_table.dart';
 import '../../widgets/admin/admin_filter_bar.dart';
 import '../../widgets/admin/admin_gate.dart';
 import '../../widgets/admin/admin_layout.dart';
+import '../../widgets/admin/admin_page_header.dart';
 import '../../widgets/app_widgets.dart';
 
-/// Admin items screen: every listing with search and filters, plus delete.
-/// Mirrors the React `/items` page.
+/// Admin items screen: every listing with search and filters.
 class AdminItemsScreen extends StatefulWidget {
   const AdminItemsScreen({super.key});
 
@@ -26,8 +27,7 @@ class _AdminItemsScreenState extends State<AdminItemsScreen> {
   final _search = TextEditingController();
   String? _category;
   String? _condition;
-  bool? _available;
-  int? _ownerId;
+  String? _availability;
 
   @override
   void initState() {
@@ -51,8 +51,9 @@ class _AdminItemsScreenState extends State<AdminItemsScreen> {
     await vm.applyFilters(
       category: _category,
       condition: _condition,
-      available: _available,
-      ownerId: _ownerId,
+      available: _availability == null
+          ? null
+          : _availability == 'available',
     );
   }
 
@@ -61,15 +62,21 @@ class _AdminItemsScreenState extends State<AdminItemsScreen> {
       _search.clear();
       _category = null;
       _condition = null;
-      _available = null;
-      _ownerId = null;
+      _availability = null;
     });
     await context.read<AdminItemsViewModel>().clearFilters();
+  }
+
+  void _openDetail(AdminItem item) {
+    Navigator.of(context).pushNamed(AdminRoutes.itemDetail, arguments: item.id);
   }
 
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<AdminItemsViewModel>();
+    final scheme = Theme.of(context).colorScheme;
+    final narrow = MediaQuery.sizeOf(context).width < 680;
+    final pad = narrow ? 16.0 : 28.0;
 
     return AdminLayout(
       currentRoute: AdminRoutes.items,
@@ -77,192 +84,174 @@ class _AdminItemsScreenState extends State<AdminItemsScreen> {
         child: SafeArea(
           child: Column(
             children: [
-              const ScreenHeader(title: 'Items', showBack: false),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                child: AdminFilterBar(
-                  controller: _search,
-                  searchLabel: 'Search listings',
-                  search: _search.text,
-                  onSearchChanged: (t) => _search.text = t,
-                  filterLabel: 'Category',
-                  filterValue: _category,
-                  filterItems: AppStatic.categories
-                      .map((c) => AdminFilterOption(value: c, label: c))
-                      .toList(),
-                  onFilterChanged: (v) => setState(() => _category = v),
-                  onSubmit: _apply,
+              AdminPageHeader(
+                title: 'Items',
+                subtitle: 'Browse and moderate community item listings',
+                badge: vm.total > 0
+                    ? AdminBadge(
+                        status: 'user',
+                        textOverride: '${Fmt.count(vm.total)} listings',
+                      )
+                    : null,
+                trailing: AdminRefreshButton(
+                  loading: vm.isLoading,
+                  onPressed: () => vm.goToPage(vm.page),
                 ),
               ),
               Expanded(
-                child: vm.isLoading && vm.items.isEmpty
-                    ? const Center(child: CircularProgressIndicator())
-                    : vm.error != null && vm.items.isEmpty
-                    ? ErrorState(
-                        message: vm.error!,
-                        onRetry: _apply,
-                      )
-                    : Column(
-                        children: [
-                          AdminDataTable<AdminItem>(
-                            rows: vm.items,
-                            loadingMore: vm.isLoadingMore,
-                            columns: [
-                              AdminDataColumn<AdminItem>(
-                                label: 'Title',
-                                render: (i) => _CellMain(
-                                  context,
-                                  i.title,
-                                  sub: i.category ?? '—',
-                                  onTap: () => Navigator.of(context)
-                                      .pushNamed(
-                                        AdminRoutes.itemDetail,
-                                        arguments: i.id,
-                                      ),
-                                ),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(pad, 18, pad, 20),
+                  child: Column(
+                    children: [
+                      AdminFilterBar(
+                        controller: _search,
+                        searchLabel: 'Search listings…',
+                        search: _search.text,
+                        onSearchChanged: (_) {},
+                        filterLabel: 'Category',
+                        filterValue: _category,
+                        filterItems: AppStatic.categories
+                            .map((c) => AdminFilterOption(value: c, label: c))
+                            .toList(),
+                        onFilterChanged: (v) {
+                          setState(() => _category = v);
+                          _apply();
+                        },
+                        filterLabel2: 'Condition',
+                        filterValue2: _condition,
+                        filterItems2: AppStatic.conditions
+                            .map(
+                              (c) => AdminFilterOption(
+                                value: c,
+                                label: AppStatic.pretty(c),
                               ),
-                              AdminDataColumn<AdminItem>(
-                                label: 'Owner',
-                                render: (i) => Text(
-                                  i.ownerName,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              AdminDataColumn<AdminItem>(
-                                label: 'Condition',
-                                render: (i) =>
-                                    Text(AppStatic.pretty(i.condition),
-                                        style: const TextStyle(fontSize: 13)),
-                              ),
-                              AdminDataColumn<AdminItem>(
-                                label: 'Status',
-                                render: (i) => AdminBadge(
-                                  status: i.isAvailable ? 'available' : 'unavailable',
-                                ),
-                              ),
-                              AdminDataColumn<AdminItem>(
-                                label: 'Actions',
-                                render: (i) => Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    InkWell(
-                                      onTap: () => Navigator.of(context)
-                                          .pushNamed(
-                                            AdminRoutes.itemDetail,
-                                            arguments: i.id,
-                                          ),
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(8),
-                                        child: Text(
-                                          'View',
-                                          style: TextStyle(fontSize: 13),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                            )
+                            .toList(),
+                        onFilterChanged2: (v) {
+                          setState(() => _condition = v);
+                          _apply();
+                        },
+                        filterLabel3: 'Status',
+                        filterValue3: _availability,
+                        filterItems3: const [
+                          AdminFilterOption(
+                            value: 'available',
+                            label: 'Available',
                           ),
-                          const SizedBox(height: 10),
-                          _Pager(
-                            page: vm.page,
-                            totalPages: (vm.total / vm.limit).ceil().clamp(1, 1000),
-                            total: vm.total,
-                            onPageChanged: (p) async {
-                              await vm.load();
-                              for (var i = 1; i < p && vm.hasMore; i++) {
-                                await vm.loadMore();
-                              }
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: _clear,
-                              child: const Text('Clear filters'),
-                            ),
+                          AdminFilterOption(
+                            value: 'unavailable',
+                            label: 'Unavailable',
                           ),
                         ],
+                        onFilterChanged3: (v) {
+                          setState(() => _availability = v);
+                          _apply();
+                        },
+                        hasActiveFilters: vm.hasActiveFilters,
+                        onClear: _clear,
+                        onSubmit: _apply,
                       ),
+                      const SizedBox(height: 16),
+                      Expanded(
+                        child: vm.isLoading && vm.items.isEmpty
+                            ? const Center(child: CircularProgressIndicator())
+                            : vm.error != null && vm.items.isEmpty
+                            ? ErrorState(message: vm.error!, onRetry: _apply)
+                            : AdminDataTable<AdminItem>(
+                                rows: vm.items,
+                                loadingMore: vm.isLoading,
+                                emptyMessage: 'No listings match your filters.',
+                                onRowTap: _openDetail,
+                                minWidth: 680,
+                                columns: [
+                                  AdminDataColumn<AdminItem>(
+                                    label: 'Listing',
+                                    flex: 3,
+                                    render: (i) => AdminCellMain(
+                                      title: i.title,
+                                      sub: i.category ?? 'Uncategorized',
+                                      leading: NetImage(
+                                        url: AppStatic.imageUrl(i.imageUrl),
+                                        width: 36,
+                                        height: 36,
+                                        radius: 9,
+                                      ),
+                                      onTap: () => _openDetail(i),
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminItem>(
+                                    label: 'Owner',
+                                    flex: 2,
+                                    render: (i) => Text(
+                                      i.ownerName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminItem>(
+                                    label: 'Condition',
+                                    flex: 2,
+                                    render: (i) => AdminBadge(status: i.condition),
+                                  ),
+                                  AdminDataColumn<AdminItem>(
+                                    label: 'Rate / Day',
+                                    flex: 2,
+                                    render: (i) => Text(
+                                      i.perDayCharge > 0
+                                          ? Fmt.moneyShort(i.perDayCharge)
+                                          : 'Free',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: i.perDayCharge > 0
+                                            ? scheme.onSurface
+                                            : scheme.primary,
+                                      ),
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminItem>(
+                                    label: 'Status',
+                                    flex: 2,
+                                    render: (i) => AdminBadge(
+                                      status: i.isOnLoan
+                                          ? 'on_loan'
+                                          : (i.isAvailable
+                                              ? 'available'
+                                              : 'unavailable'),
+                                      showDot: true,
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminItem>(
+                                    label: 'Actions',
+                                    flex: 2,
+                                    alignment: Alignment.centerRight,
+                                    render: (i) => AdminRowActionButton(
+                                      label: 'View',
+                                      icon: Icons.open_in_new_rounded,
+                                      onTap: () => _openDetail(i),
+                                    ),
+                                  ),
+                                ],
+                                footer: AdminPager(
+                                  page: vm.page,
+                                  totalPages: (vm.total / vm.limit)
+                                      .ceil()
+                                      .clamp(1, 1000),
+                                  total: vm.total,
+                                  label: 'listings',
+                                  onPageChanged: vm.goToPage,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
         ),
       ),
-    );
-  }
-}
-
-Widget _CellMain(BuildContext context, String title, {String? sub, VoidCallback? onTap}) {
-  final scheme = Theme.of(context).colorScheme;
-  return InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-            color: onTap != null ? AppColors.primary : scheme.onSurface,
-          ),
-          overflow: TextOverflow.ellipsis,
-          maxLines: 1,
-        ),
-        if (sub != null && sub.isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text(
-            sub,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            overflow: TextOverflow.ellipsis,
-            maxLines: 1,
-          ),
-        ],
-      ],
-    ),
-  );
-}
-
-/// Simple previous / next pager for admin list screens.
-class _Pager extends StatelessWidget {
-  final int page;
-  final int totalPages;
-  final int total;
-  final ValueChanged<int> onPageChanged;
-
-  const _Pager({
-    required this.page,
-    required this.totalPages,
-    required this.total,
-    required this.onPageChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        Text(
-          'Page $page of $totalPages  ·  $total listings',
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(width: 12),
-        IconButton(
-          onPressed: page > 1 ? () => onPageChanged(page - 1) : null,
-          icon: const Icon(Icons.chevron_left),
-        ),
-        IconButton(
-          onPressed: page < totalPages ? () => onPageChanged(page + 1) : null,
-          icon: const Icon(Icons.chevron_right),
-        ),
-      ],
     );
   }
 }

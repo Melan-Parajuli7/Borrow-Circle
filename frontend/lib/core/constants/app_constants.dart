@@ -17,9 +17,9 @@ class AppConstants {
   /// - iOS simulator:    `http://localhost:5000`
   /// - Physical device:  your computer's LAN IP, e.g.
   ///   `http://192.168.x.x:3000`
-  /// - Flutter web:      `http://localhost:3000`
-  static const String baseUrl =
-      kIsWeb ? 'http://localhost:3000' : 'http://10.0.2.2:3000';
+  /// - Flutter web:      same host as the page, on port `3000`
+  static String get baseUrl =>
+      kIsWeb ? Uri.base.replace(port: 3000).origin : 'http://10.0.2.2:3000';
 
   /// Base path for all API endpoints.
   static const String apiPrefix = '/api';
@@ -48,6 +48,7 @@ class AppConstants {
   // ---- deposit & insurance endpoints ----
   static String loanChargesEndpoint(int loanId) => '/loans/$loanId/charges';
   static String payLoanDepositEndpoint(int loanId) => '/loans/$loanId/deposit';
+
   /// Per-day rent of the loan, paid once the deposit is secured.
   static String payLoanRentalEndpoint(int loanId) => '/loans/$loanId/rental';
   static String payLoanInsuranceEndpoint(int loanId) =>
@@ -64,7 +65,8 @@ class AppConstants {
   static const String userReviewsEndpoint = '/reviews/user';
 
   // ---- chat endpoints ----
-  static const String chatsEndpoint = '/chats';
+  /// The signed-in user's conversation list (backend: GET /chats/my).
+  static const String chatsEndpoint = '/chats/my';
   static String chatMessagesEndpoint(int id) => '/chats/$id/messages';
   static String chatReadEndpoint(int id) => '/chats/$id/read';
   static String startLoanChatEndpoint(int loanId) => '/chats/loan/$loanId';

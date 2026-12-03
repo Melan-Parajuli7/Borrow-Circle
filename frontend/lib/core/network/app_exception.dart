@@ -13,7 +13,7 @@ class AppException implements Exception {
   AppException(this.message, [this.statusCode]);
 
   @override
-  String toString() => 'AppException: $message (statusCode: $statusCode)';
+  String toString() => message;
 }
 
 /// Thrown when a network request cannot be completed (DNS failure, timeout,

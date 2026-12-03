@@ -55,7 +55,8 @@ const createReview = async (user , body = {}) => {
         });
     }catch(err){
         // UNIQUE (loan_id , reviewer_id): you already reviewed this loan
-        if(err.code === '235005') throw new AppError("You already reviewed this loan", 409);
+        if(err.code && String(err.code).includes("SQLITE_CONSTRAINT"))
+            throw new AppError("You already reviewed this loan", 409);
         throw err;
     }
 };

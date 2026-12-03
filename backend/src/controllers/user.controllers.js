@@ -13,8 +13,21 @@ const isProd = process.env.NODE_ENV === "production";
 
 // httpOnly: JavaScript can't read the cookie (protects against XSS)
 // secure:   HTTPS only (off in dev so http://localhost works)
-// sameSite: blocks cross-site sending (CSRF protection)
-const cookieBase = { httpOnly: true, secure: isProd, sameSite: "lax" };
+// sameSite: blocks cross-site sending (CSRF protection).
+//
+// Default `lax` keeps cookies working on localhost / same-origin (how the
+// Flutter web app and this API are paired via `baseUrl`). For a cross-host
+// deployment (Flutter web on a different domain than the API), set
+// COOKIE_SAME_SITE=none and COOKIE_SECURE=true (HTTPS required), otherwise
+// the browser withholds the cookies on refresh and the user is logged out.
+const cookieSameSite = process.env.COOKIE_SAME_SITE ?? "lax";
+const cookieSecure = process.env.COOKIE_SECURE == "true" ? true : isProd;
+
+const cookieBase = {
+  httpOnly: true,
+  secure: cookieSecure,
+  sameSite: cookieSameSite,
+};
 
 const setAuthCookies = (res, { accessToken, refreshToken }) => {
   res.cookie("accessToken", accessToken, {

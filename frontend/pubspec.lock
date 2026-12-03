@@ -9,6 +9,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.1"
+  amicons:
+    dependency: transitive
+    description:
+      name: amicons
+      sha256: b0216f8c4e205853650fec7fc6baa23fb996c114bf6320bbf1dbb801d352e86f
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.1"
   archive:
     dependency: transitive
     description:
@@ -196,7 +204,7 @@ packages:
     source: sdk
     version: "0.0.0"
   flutter_web_plugins:
-    dependency: transitive
+    dependency: "direct main"
     description: flutter
     source: sdk
     version: "0.0.0"
@@ -632,6 +640,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.1.0"
+  quick_dashboard_shortcut:
+    dependency: "direct main"
+    description:
+      name: quick_dashboard_shortcut
+      sha256: d3874b0b11507c681d25210636d93731cc6848d9c9163f1b1adf729f8a4136cf
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.1"
   sanitize_html:
     dependency: transitive
     description:

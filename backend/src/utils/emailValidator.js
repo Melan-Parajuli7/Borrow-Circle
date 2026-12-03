@@ -1,13 +1,22 @@
 require('dotenv').config();
 
-const ALLOWED_DOMAINS = (process.env.ALLOWED_EMAIL_DOMAINS || '')
+// Default to the two college domains when the env var is unset (e.g. in tests
+// that require services before calling dotenv.config()).
+const ALLOWED_DOMAINS = (process.env.ALLOWED_EMAIL_DOMAINS
+  || "patancollege.edu.np,study.beds.ac.uk")
   .split(',')
   .map((d) => d.trim().toLowerCase())
   .filter(Boolean);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+// Lowercases, trims, and fixes the common "comma instead of dot" typo in the
+// domain (e.g. "user@college.edu,np" -> "user@college.edu.np").
+const normalizeEmail = (email) =>
+  String(email || '')
+    .trim()
+    .toLowerCase()
+    .replace(/,/g, ".");
 
 const isValidEmailFormat = (email) => EMAIL_REGEX.test(email);
 

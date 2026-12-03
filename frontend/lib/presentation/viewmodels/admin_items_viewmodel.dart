@@ -70,18 +70,22 @@ class AdminItemsViewModel extends BaseViewModel {
       _ownerId != null;
 
   /// Loads the first page of listings.
-  Future<void> load() async {
+  Future<void> load() async => goToPage(1);
+
+  /// Loads a specific 1-based [page] of listings, replacing the current rows.
+  Future<void> goToPage(int page) async {
+    final target = page < 1 ? 1 : page;
     await runWithLoading(() async {
-      _page = 1;
       final result = await _repository.getItems(
         search: _search.isEmpty ? null : _search,
         category: _category,
         condition: _condition,
         available: _available,
         ownerId: _ownerId,
-        page: 1,
+        page: target,
         limit: _limit,
       );
+      _page = target;
       _items
         ..clear()
         ..addAll(result.data);

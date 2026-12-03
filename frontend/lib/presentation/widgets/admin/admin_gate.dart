@@ -22,26 +22,42 @@ class AdminGate extends StatefulWidget {
 }
 
 class _AdminGateState extends State<AdminGate> {
-  bool _checked = false;
+  bool _started = false;
+  bool _checking = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_checked) return;
-    _checked = true;
+    if (_started) return;
+    _started = true;
     final auth = context.read<AuthViewModel>();
-    final allowed = auth.isLoggedIn && auth.user?.role == 'admin';
-    if (!allowed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        Navigator.of(context).pushNamedAndRemoveUntil(
-          AdminRoutes.login,
-          (route) => false,
-        );
-      });
+    if (auth.isLoggedIn) {
+      _checking = false;
+      if (auth.user?.role != 'admin') _redirectToLogin();
+      return;
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreSession());
+  }
+
+  Future<void> _restoreSession() async {
+    final auth = context.read<AuthViewModel>();
+    await auth.tryAutoLogin();
+    if (!mounted) return;
+    setState(() => _checking = false);
+    if (!auth.isLoggedIn || auth.user?.role != 'admin') _redirectToLogin();
+  }
+
+  void _redirectToLogin() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context)
+          .pushNamedAndRemoveUntil(AdminRoutes.login, (route) => false);
+    });
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    if (!_checking) return widget.child;
+    return const Scaffold(body: Center(child: CircularProgressIndicator()));
+  }
 }

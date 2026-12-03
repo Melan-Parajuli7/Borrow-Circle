@@ -5,13 +5,14 @@ import '../../../presentation/routes/admin_routes.dart';
 import '../../../presentation/utils/format.dart';
 import '../../viewmodels/admin_users_viewmodel.dart';
 import '../../widgets/admin/admin_badge.dart';
+import '../../widgets/admin/admin_cell_main.dart';
 import '../../widgets/admin/admin_detail_card.dart';
 import '../../widgets/admin/admin_gate.dart';
 import '../../widgets/admin/admin_layout.dart';
+import '../../widgets/admin/admin_page_header.dart';
 import '../../widgets/app_widgets.dart';
 
-/// Detail of one account: role change and delete actions. Mirrors the React
-/// `/users/:id` page.
+/// Detail of one account: role change and delete actions.
 class AdminUserDetailScreen extends StatelessWidget {
   const AdminUserDetailScreen({super.key});
 
@@ -39,7 +40,10 @@ class _UserDetailBodyState extends State<_UserDetailBody> {
   @override
   void initState() {
     super.initState();
-    context.read<AdminUsersViewModel>().loadUser(widget.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<AdminUsersViewModel>().loadUser(widget.id);
+    });
   }
 
   Future<void> _updateRole() async {
@@ -51,7 +55,7 @@ class _UserDetailBodyState extends State<_UserDetailBody> {
         .changeRole(user.id, role);
     if (!mounted) return;
     if (ok) {
-      _newRole = null;
+      setState(() => _newRole = null);
       showSnack(context, 'Role updated');
     } else {
       showSnack(
@@ -111,138 +115,399 @@ class _UserDetailBodyState extends State<_UserDetailBody> {
     final vm = context.watch<AdminUsersViewModel>();
     final user = vm.selectedUser;
     final scheme = Theme.of(context).colorScheme;
+    final narrow = MediaQuery.sizeOf(context).width < 680;
+    final pad = narrow ? 16.0 : 28.0;
 
     return SafeArea(
       child: Column(
         children: [
-          const ScreenHeader(title: 'Account', showBack: true),
+          AdminPageHeader(
+            title: user == null
+                ? 'Account'
+                : (user.fullName.isEmpty ? 'User #${user.id}' : user.fullName),
+            subtitle: user == null ? 'Loading profile…' : '#${user.id} · ${user.email}',
+            showBack: true,
+            badge: user != null ? AdminBadge(status: user.role, showDot: true) : null,
+            trailing: AdminRefreshButton(
+              loading: vm.isLoading,
+              onPressed: () => vm.loadUser(widget.id),
+            ),
+          ),
           Expanded(
             child: user == null
-                ? const Center(child: CircularProgressIndicator())
+                ? (vm.error != null
+                    ? ErrorState(
+                        message: vm.error!,
+                        onRetry: () => vm.loadUser(widget.id),
+                      )
+                    : const Center(child: CircularProgressIndicator()))
                 : SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          user.fullName.isEmpty
-                              ? 'User ${user.id}'
-                              : user.fullName,
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '#${user.id}  ·  ${user.email}',
-                          style: TextStyle(color: scheme.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 20),
-                        AdminDetailCard(
-                          rows: [
-                            AdminDetailRow(
-                              label: 'Email',
-                              value: Text(
-                                user.email,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Role',
-                              value: AdminBadge(status: user.role),
-                            ),
-                            AdminDetailRow(
-                              label: 'Items',
-                              value: Text(
-                                '${user.itemsCount}',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Requests',
-                              value: Text(
-                                '${user.requestsCount}',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Loans',
-                              value: Text(
-                                '${user.loansCount}',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Joined',
-                              value: Text(
-                                Fmt.day(user.createdAt?.toIso8601String() ?? ''),
-                                style: const TextStyle(fontSize: 13),
-                              ),
+                    padding: EdgeInsets.fromLTRB(pad, 20, pad, 28),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 960),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _UserSummaryBanner(user: user),
+                            const SizedBox(height: 18),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final twoCol = constraints.maxWidth >= 760;
+                                final detailsCard = AdminDetailCard(
+                                  title: 'Account details',
+                                  icon: Icons.badge_outlined,
+                                  rows: [
+                                    AdminDetailRow(
+                                      label: 'Full name',
+                                      value: Text(
+                                        user.fullName.isEmpty
+                                            ? '—'
+                                            : user.fullName,
+                                      ),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Email',
+                                      value: Text(user.email),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Role',
+                                      value: AdminBadge(
+                                        status: user.role,
+                                        showDot: true,
+                                      ),
+                                    ),
+                                    AdminDetailRow(
+                                      label: 'Joined',
+                                      value: Text(
+                                        Fmt.day(
+                                          user.createdAt?.toIso8601String() ?? '',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+
+                                final roleAndDanger = Column(
+                                  children: [
+                                    _ActionPanel(
+                                      title: 'Permissions & role',
+                                      icon: Icons.admin_panel_settings_outlined,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          DropdownButtonFormField<String>(
+                                            initialValue: _newRole ?? user.role,
+                                            items: const [
+                                              DropdownMenuItem(
+                                                value: 'user',
+                                                child: Text('Standard user'),
+                                              ),
+                                              DropdownMenuItem(
+                                                value: 'admin',
+                                                child: Text('Administrator'),
+                                              ),
+                                            ],
+                                            onChanged: (v) =>
+                                                setState(() => _newRole = v),
+                                            decoration: InputDecoration(
+                                              labelText: 'Account role',
+                                              helperText:
+                                                  'Takes effect on the user’s next login.',
+                                              border: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 14,
+                                                vertical: 12,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 14),
+                                          SizedBox(
+                                            height: 46,
+                                            child: FilledButton.icon(
+                                              onPressed: vm.isLoading
+                                                  ? null
+                                                  : _updateRole,
+                                              style: FilledButton.styleFrom(
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                ),
+                                              ),
+                                              icon: const Icon(
+                                                Icons.save_outlined,
+                                                size: 18,
+                                              ),
+                                              label: const Text('Update role'),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    _DangerPanel(
+                                      title: 'Danger zone',
+                                      description:
+                                          'Permanently deletes this account and all associated items, requests, loans, and reviews.',
+                                      buttonLabel: 'Delete account',
+                                      loading: vm.isLoading,
+                                      onPressed: _delete,
+                                      scheme: scheme,
+                                    ),
+                                  ],
+                                );
+
+                                if (twoCol) {
+                                  return Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(flex: 6, child: detailsCard),
+                                      const SizedBox(width: 18),
+                                      Expanded(flex: 5, child: roleAndDanger),
+                                    ],
+                                  );
+                                }
+                                return Column(
+                                  children: [
+                                    detailsCard,
+                                    const SizedBox(height: 16),
+                                    roleAndDanger,
+                                  ],
+                                );
+                              },
                             ),
                           ],
                         ),
-                        const SizedBox(height: 20),
-                        AdminDetailCard(
-                          rows: [
-                            AdminDetailRow(
-                              label: 'Change role',
-                              value: DropdownButtonFormField<String>(
-                                value: _newRole ?? user.role,
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'user',
-                                    child: Text('User'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'admin',
-                                    child: Text('Administrator'),
-                                  ),
-                                ],
-                                onChanged: (v) =>
-                                    setState(() => _newRole = v),
-                                decoration: const InputDecoration(
-                                  hintText: 'Select role',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 14,
-                                  ),
-                                  isDense: true,
-                                ),
-                              ),
-                              subtitle:
-                                  'Takes effect on the user’s next login.',
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 56,
-                          child: PrimaryButton(
-                            text: 'Update role',
-                            icon: Icons.person,
-                            isLoading: vm.isLoading,
-                            onPressed: vm.isLoading ? null : _updateRole,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 56,
-                          child: FilledButton(
-                            onPressed: vm.isLoading ? null : _delete,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: scheme.error,
-                            ),
-                            child: const Text('Delete account'),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UserSummaryBanner extends StatelessWidget {
+  final dynamic user;
+  const _UserSummaryBanner({required this.user});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 14,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AdminMiniAvatar(name: user.fullName, size: 48),
+              const SizedBox(width: 14),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    user.fullName.isEmpty ? 'User #${user.id}' : user.fullName,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    user.email,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              _MiniMetric(label: 'Items', value: '${user.itemsCount}'),
+              _MiniMetric(label: 'Requests', value: '${user.requestsCount}'),
+              _MiniMetric(label: 'Loans', value: '${user.loansCount}'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  const _MiniMetric({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: scheme.onSurface,
+            ),
+          ),
+          Text(
+            label,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionPanel extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final Widget child;
+  const _ActionPanel({
+    required this.title,
+    required this.icon,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+            child: Row(
+              children: [
+                Icon(icon, size: 17, color: scheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(color: scheme.outlineVariant, height: 1),
+          Padding(padding: const EdgeInsets.all(18), child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class _DangerPanel extends StatelessWidget {
+  final String title;
+  final String description;
+  final String buttonLabel;
+  final bool loading;
+  final VoidCallback onPressed;
+  final ColorScheme scheme;
+
+  const _DangerPanel({
+    required this.title,
+    required this.description,
+    required this.buttonLabel,
+    required this.loading,
+    required this.onPressed,
+    required this.scheme,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.error.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 18, color: scheme.error),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.error,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            description,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.4,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 44,
+            child: FilledButton.icon(
+              onPressed: loading ? null : onPressed,
+              style: FilledButton.styleFrom(
+                backgroundColor: scheme.error,
+                foregroundColor: scheme.onError,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              label: Text(buttonLabel),
+            ),
           ),
         ],
       ),

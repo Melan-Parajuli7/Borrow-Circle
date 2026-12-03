@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// A message returned by the BorrowCircle chat API.
 class MessageModel {
   const MessageModel({
@@ -40,7 +42,7 @@ class MessageModel {
           DateTime.now(),
       senderName: field('senderName', 'sender_name') as String? ?? '',
       senderAvatar: field('senderAvatar', 'sender_avatar') as String?,
-      isRead: (field('isRead', 'is_read') as bool?) ?? false,
+      isRead: parseBool(field('isRead', 'is_read')),
     );
   }
 }

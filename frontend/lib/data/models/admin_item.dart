@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// An item listing as seen by the admin.
 ///
 /// Returned by `GET /api/admin/items` and `GET /items/:id` (admins may read
@@ -100,10 +102,10 @@ class AdminItem {
     ownerId: (j['owner_id'] as num).toInt(),
     ownerName: j['owner_name'] as String? ?? '',
     ownerAvatar: j['owner_avatar'] as String?,
-    isAvailable: j['is_available'] as bool? ?? true,
-    isGroupItem: j['is_group_item'] as bool? ?? false,
+    isAvailable: parseBool(j['is_available'], fallback: true),
+    isGroupItem: parseBool(j['is_group_item']),
     groupName: j['group_name'] as String?,
-    isOnLoan: j['is_on_loan'] as bool? ?? false,
+    isOnLoan: parseBool(j['is_on_loan']),
     createdAt: DateTime.tryParse('${j['created_at']}'),
     itemValue: _num(j['item_value']),
     depositAmount: _num(j['deposit_amount']),

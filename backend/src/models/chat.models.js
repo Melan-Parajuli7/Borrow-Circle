@@ -1,28 +1,32 @@
-const { pool } = require("../config/db.config");
+const { db, pool } = require("../config/db.config");
 
 // Participants are always stored in ascending id order (smaller id = participant1).
 // The service normalises the pair, so the same two users always map to the same
-// row and the partial unique indexes in the migration can never be bypassed
-// by swapping the order.
+// row and the partial unique indexes can never be bypassed by swapping the order.
 const normalizePair = (a, b) => (a < b ? [a, b] : [b, a]);
 
 // Row shape returned for a conversation, from the point of view of the user
 // asking ($1): the "other" side of the chat is exposed as participant_*.
+// SQLite: correlated subqueries replace the LATERAL join; COUNT returns a number.
 const CONVERSATION_SELECT = `
     c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
-    CASE WHEN c.participant1_id = $1 THEN c.participant2_id
+    CASE WHEN c.participant1_id = ? THEN c.participant2_id
          ELSE c.participant1_id END AS participant_id,
     peer.full_name AS participant_name,
     peer.avatar AS participant_avatar,
     COALESCE(i.id, li.id) AS item_id,
     COALESCE(i.title, li.title) AS item_title,
-    last_msg.text AS last_message,
-    last_msg.created_at AS last_message_at,
+    (SELECT m.text FROM messages m
+       WHERE m.conversation_id = c.id
+       ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
+    (SELECT m.created_at FROM messages m
+       WHERE m.conversation_id = c.id
+       ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
     (
-        SELECT COUNT(*)::int FROM messages m
+        SELECT COUNT(*) FROM messages m
         WHERE m.conversation_id = c.id
-          AND m.sender_id <> $1
-          AND m.is_read = FALSE
+          AND m.sender_id <> ?
+          AND m.is_read = 0
     ) AS unread_count
 `;
 
@@ -31,17 +35,10 @@ const CONVERSATION_FROM = `
     JOIN users p1 ON p1.id = c.participant1_id
     JOIN users p2 ON p2.id = c.participant2_id
     JOIN users peer ON peer.id =
-        CASE WHEN c.participant1_id = $1 THEN c.participant2_id ELSE c.participant1_id END
+        CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END
     LEFT JOIN loans l ON l.id = c.loan_id
     LEFT JOIN items i ON i.id = c.item_id
     LEFT JOIN items li ON li.id = l.item_id
-    LEFT JOIN LATERAL (
-        SELECT m.text, m.created_at
-        FROM messages m
-        WHERE m.conversation_id = c.id
-        ORDER BY m.created_at DESC, m.id DESC
-        LIMIT 1
-    ) last_msg ON TRUE
 `;
 
 const MESSAGE_SELECT = `
@@ -49,21 +46,12 @@ const MESSAGE_SELECT = `
     u.full_name AS sender_name, u.avatar AS sender_avatar
 `;
 
-// Runs several queries as one unit: all succeed or none do
-const withTransaction = async (fn) => {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await fn(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK");
-    throw err;
-  } finally {
-    client.release(); // always give the connection back to the pool
-  }
-};
+const formatMessage = (row) =>
+  row ? { ...row, is_read: Boolean(row.is_read) } : row;
+
+// Runs several queries as one unit: all succeed or none do.
+// db.transaction(fn) returns a wrapper; call it to actually run fn.
+const withTransaction = (fn) => db.transaction(fn)();
 
 // ---- conversations ----
 
@@ -75,9 +63,8 @@ const findExisting = async (userId1, userId2, loanId, itemId) => {
     `SELECT id, loan_id, item_id, participant1_id, participant2_id,
             created_at, updated_at
        FROM conversations
-      WHERE participant1_id = $1 AND participant2_id = $2
-        AND loan_id IS NOT DISTINCT FROM $3
-        AND item_id IS NOT DISTINCT FROM $4`,
+      WHERE participant1_id = ? AND participant2_id = ?
+        AND loan_id IS ? AND item_id IS ?`,
     [p1, p2, loanId ?? null, itemId ?? null],
   );
   return rows[0];
@@ -85,18 +72,16 @@ const findExisting = async (userId1, userId2, loanId, itemId) => {
 
 const createConversation = async ({ loanId, itemId, userId1, userId2 }) => {
   const [p1, p2] = normalizePair(userId1, userId2);
-  const { rows } = await pool.query(
+  const { rows } = await pool.insert(
     `INSERT INTO conversations (loan_id, item_id, participant1_id, participant2_id)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, loan_id, item_id, participant1_id, participant2_id,
-               created_at, updated_at`,
+     VALUES (?, ?, ?, ?)`,
     [loanId ?? null, itemId ?? null, p1, p2],
   );
-  return rows[0];
+  return findExisting(userId1, userId2, loanId, itemId);
 };
 
 // Reuse the pair's conversation in a scope, creating it on first contact.
-// The 23505 re-read keeps a race (both sides starting at once) from
+// The constraint re-read keeps a race (both sides starting at once) from
 // ever producing two rows.
 const getOrCreateConversation = async ({ loanId, itemId, userId1, userId2 }) => {
   const existing = await findExisting(userId1, userId2, loanId, itemId);
@@ -104,7 +89,8 @@ const getOrCreateConversation = async ({ loanId, itemId, userId1, userId2 }) => 
   try {
     return await createConversation({ loanId, itemId, userId1, userId2 });
   } catch (err) {
-    if (err.code === "23505") {
+    // SQLite unique-constraint error
+    if (err.code && String(err.code).includes("SQLITE_CONSTRAINT")) {
       return findExisting(userId1, userId2, loanId, itemId);
     }
     throw err;
@@ -126,7 +112,7 @@ const findById = async (id) => {
   const { rows } = await pool.query(
     `SELECT id, loan_id, item_id, participant1_id, participant2_id,
             created_at, updated_at
-       FROM conversations WHERE id = $1`,
+       FROM conversations WHERE id = ?`,
     [id],
   );
   return rows[0];
@@ -136,8 +122,8 @@ const findById = async (id) => {
 // count) for one conversation, as returned by the conversations list
 const findByIdForViewer = async (id, userId) => {
   const { rows } = await pool.query(
-    `SELECT ${CONVERSATION_SELECT} ${CONVERSATION_FROM} WHERE c.id = $2`,
-    [userId, id],
+    `SELECT ${CONVERSATION_SELECT} ${CONVERSATION_FROM} WHERE c.id = ?`,
+    [userId, userId, userId, id],
   );
   return rows[0];
 };
@@ -145,16 +131,16 @@ const findByIdForViewer = async (id, userId) => {
 // Every conversation the user takes part in, most recent activity first
 const findUserConversations = async (userId, { limit = 20, offset = 0 } = {}) => {
   const count = await pool.query(
-    `SELECT COUNT(*)::int AS total FROM conversations
-      WHERE participant1_id = $1 OR participant2_id = $1`,
-    [userId],
+    `SELECT COUNT(*) AS total FROM conversations
+      WHERE participant1_id = ? OR participant2_id = ?`,
+    [userId, userId],
   );
   const { rows } = await pool.query(
     `SELECT ${CONVERSATION_SELECT} ${CONVERSATION_FROM}
-      WHERE c.participant1_id = $1 OR c.participant2_id = $1
-      ORDER BY COALESCE(last_msg.created_at, c.updated_at) DESC, c.id DESC
-      LIMIT $2 OFFSET $3`,
-    [userId, limit, offset],
+      WHERE c.participant1_id = ? OR c.participant2_id = ?
+      ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
+      LIMIT ? OFFSET ?`,
+    [userId, userId, userId, userId, userId, limit, offset],
   );
   return { conversations: rows, total: count.rows[0].total };
 };
@@ -167,7 +153,7 @@ const findUserConversations = async (userId, { limit = 20, offset = 0 } = {}) =>
 // admin, and its unread messages become the admin's badge.
 const findAdminSupportChats = async ({ limit = 20, offset = 0 } = {}) => {
   const count = await pool.query(
-    `SELECT COUNT(*)::int AS total
+    `SELECT COUNT(*) AS total
        FROM conversations c
        JOIN users p1 ON p1.id = c.participant1_id
        JOIN users p2 ON p2.id = c.participant2_id
@@ -178,29 +164,26 @@ const findAdminSupportChats = async ({ limit = 20, offset = 0 } = {}) => {
             nu.id AS participant_id,
             nu.full_name AS participant_name,
             nu.avatar AS participant_avatar,
-            last_msg.text AS last_message,
-            last_msg.created_at AS last_message_at,
+            (SELECT m.text FROM messages m
+               WHERE m.conversation_id = c.id
+               ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
+            (SELECT m.created_at FROM messages m
+               WHERE m.conversation_id = c.id
+               ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
             (
-                SELECT COUNT(*)::int FROM messages m
+                SELECT COUNT(*) FROM messages m
                 WHERE m.conversation_id = c.id
                   AND m.sender_id = nu.id
-                  AND m.is_read = FALSE
+                  AND m.is_read = 0
             ) AS unread_count
        FROM conversations c
        JOIN users p1 ON p1.id = c.participant1_id
        JOIN users p2 ON p2.id = c.participant2_id
        JOIN users nu ON nu.id =
             CASE WHEN p1.role = 'admin' THEN c.participant2_id ELSE c.participant1_id END
-       LEFT JOIN LATERAL (
-            SELECT m.text, m.created_at
-            FROM messages m
-            WHERE m.conversation_id = c.id
-            ORDER BY m.created_at DESC, m.id DESC
-            LIMIT 1
-       ) last_msg ON TRUE
       WHERE p1.role = 'admin' OR p2.role = 'admin'
-      ORDER BY COALESCE(last_msg.created_at, c.updated_at) DESC, c.id DESC
-      LIMIT $1 OFFSET $2`,
+      ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
+      LIMIT ? OFFSET ?`,
     [limit, offset],
   );
   return { conversations: rows, total: count.rows[0].total };
@@ -213,7 +196,7 @@ const isSupportConversation = async (id) => {
        FROM conversations c
        JOIN users p1 ON p1.id = c.participant1_id
        JOIN users p2 ON p2.id = c.participant2_id
-      WHERE c.id = $1 AND (p1.role = 'admin' OR p2.role = 'admin')`,
+      WHERE c.id = ? AND (p1.role = 'admin' OR p2.role = 'admin')`,
     [id],
   );
   return rows.length > 0;
@@ -223,51 +206,52 @@ const isSupportConversation = async (id) => {
 
 const getMessages = async (conversationId, { limit = 50, offset = 0 } = {}) => {
   const count = await pool.query(
-    `SELECT COUNT(*)::int AS total FROM messages WHERE conversation_id = $1`,
+    `SELECT COUNT(*) AS total FROM messages WHERE conversation_id = ?`,
     [conversationId],
   );
   const { rows } = await pool.query(
     `SELECT ${MESSAGE_SELECT}
        FROM messages m
        JOIN users u ON u.id = m.sender_id
-      WHERE m.conversation_id = $1
+      WHERE m.conversation_id = ?
       ORDER BY m.created_at ASC, m.id ASC
-      LIMIT $2 OFFSET $3`,
+      LIMIT ? OFFSET ?`,
     [conversationId, limit, offset],
   );
-  return { messages: rows, total: count.rows[0].total };
+  return { messages: rows.map(formatMessage), total: count.rows[0].total };
 };
 
 // Insert + re-select so the sender's name comes back with the message
-const createMessage = async (conversationId, senderId, text) =>
-  withTransaction(async (client) => {
-    const { rows } = await client.query(
-      `INSERT INTO messages (conversation_id, sender_id, text)
-       VALUES ($1, $2, $3) RETURNING id`,
-      [conversationId, senderId, text],
+const createMessage = (conversationId, senderId, text) =>
+  withTransaction(() => {
+    const info = db
+      .prepare(
+        `INSERT INTO messages (conversation_id, sender_id, text)
+         VALUES (?, ?, ?)`,
+      )
+      .run(conversationId, senderId, text);
+
+    // Keep the thread's "last activity" fresh
+    db.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?").run(
+      conversationId,
     );
 
-    // Keep the thread's "last activity" fresh (fires the updated_at trigger)
-    await client.query(
-      `UPDATE conversations SET updated_at = NOW() WHERE id = $1`,
-      [conversationId],
+    return formatMessage(
+      pool.query(
+        `SELECT ${MESSAGE_SELECT}
+           FROM messages m
+           JOIN users u ON u.id = m.sender_id
+          WHERE m.id = ?`,
+        [info.lastInsertRowid],
+      ).rows[0],
     );
-
-    const { rows: full } = await client.query(
-      `SELECT ${MESSAGE_SELECT}
-         FROM messages m
-         JOIN users u ON u.id = m.sender_id
-        WHERE m.id = $1`,
-      [rows[0].id],
-    );
-    return full[0];
   });
 
 // Only the other side's unread messages flip to read
 const markAsRead = async (conversationId, userId) => {
   const { rowCount } = await pool.query(
-    `UPDATE messages SET is_read = TRUE
-      WHERE conversation_id = $1 AND sender_id <> $2 AND is_read = FALSE`,
+    `UPDATE messages SET is_read = 1
+      WHERE conversation_id = ? AND sender_id <> ? AND is_read = 0`,
     [conversationId, userId],
   );
   return rowCount;
@@ -276,13 +260,13 @@ const markAsRead = async (conversationId, userId) => {
 // Total unread messages across every conversation of the user (badge count)
 const getUnreadCount = async (userId) => {
   const { rows } = await pool.query(
-    `SELECT COUNT(*)::int AS total
+    `SELECT COUNT(*) AS total
        FROM messages m
        JOIN conversations c ON c.id = m.conversation_id
-      WHERE (c.participant1_id = $1 OR c.participant2_id = $1)
-        AND m.sender_id <> $1
-        AND m.is_read = FALSE`,
-    [userId],
+      WHERE (c.participant1_id = ? OR c.participant2_id = ?)
+        AND m.sender_id <> ?
+        AND m.is_read = 0`,
+    [userId, userId, userId],
   );
   return rows[0].total;
 };

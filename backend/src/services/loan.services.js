@@ -255,7 +255,8 @@ const createLoan = async (user , body = {}) => {
         presented.charges = presentCharges(loan);
         return presented;
     }catch(err){
-        if(err.code === "23505")
+        // SQLite unique-constraint error (one loan per request)
+        if(err.code && String(err.code).includes("SQLITE_CONSTRAINT"))
             throw new AppError("A loan already exists for this request", 409);
         throw err;
     }

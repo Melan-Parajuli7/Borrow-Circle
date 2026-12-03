@@ -17,16 +17,16 @@ const app = express();
 
 app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
 
-// The React admin dashboard (Vite dev server) runs on another port, so the
-// browser needs CORS with credentials to send the auth cookies along.
+// The Flutter web admin runs on a random localhost port in dev, so allow any
+// localhost origin (dev only). In production, set CORS_ORIGIN to a fixed value.
 app.use(
   cors({
-    origin: [
-      "http://localhost:5173",
-      "http://127.0.0.1:5173",
-      "http://localhost:4173", // vite preview
-      "http://127.0.0.1:4173",
-    ],
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      if (process.env.CORS_ORIGIN) return cb(null, origin === process.env.CORS_ORIGIN);
+      // dev: allow any localhost / 127.0.0.1 origin
+      return cb(null, /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+    },
     credentials: true,
   }),
 );

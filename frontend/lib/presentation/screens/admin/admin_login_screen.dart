@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../core/constants/colors.dart';
 import '../../../presentation/routes/admin_routes.dart';
 import '../../../presentation/viewmodels/auth_viewmodel.dart';
 import '../../utils/validators.dart';
@@ -9,15 +8,11 @@ import '../../widgets/app_widgets.dart';
 
 /// Administrator login screen — separate from the mobile login flow.
 ///
-/// Matches the admin-login design: a single centered card with a campus
-/// banner at the top, email/password fields, and a teal "Sign in" button.
-///
 /// Authenticates against the same backend as the mobile app
 /// (`POST /api/users/login` sets the httpOnly session cookies) but through
-/// its own UI. Only accounts whose `users.role = 'admin'` may enter the
-/// dashboard; everyone else is logged back out with an explanation.
-///
-/// The mobile login (`AuthScreen`) is not touched by this screen.
+/// its own desktop/web portal UI. Only accounts whose `users.role = 'admin'`
+/// may enter the dashboard; everyone else is logged back out with an
+/// explanation.
 class AdminLoginScreen extends StatefulWidget {
   const AdminLoginScreen({super.key});
 
@@ -35,7 +30,6 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   @override
   void initState() {
     super.initState();
-    // Already signed in as admin? Skip the form and open the dashboard.
     _checkSession();
   }
 
@@ -68,7 +62,6 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
       if (ok && auth.user?.role == 'admin') {
         Navigator.pushReplacementNamed(context, AdminRoutes.dashboard);
       } else {
-        // Correct password, wrong portal: end the session and say so.
         await auth.logout();
         if (!mounted) return;
         setState(() {
@@ -89,37 +82,52 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     }
   }
 
-  Widget _banner(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: const BorderRadius.only(
-        topLeft: Radius.circular(24),
-        topRight: Radius.circular(24),
-      ),
-      child: SizedBox(
-        height: 150,
-        width: double.infinity,
-        child: Image.asset(
-          'assets/images/login-campus.jpg',
-          fit: BoxFit.cover,
-          errorBuilder: (context, _, __) => Container(
-            color: scheme.surfaceContainer,
-            child: Icon(
-              Icons.school_outlined,
-              color: scheme.onSurfaceVariant,
-              size: 48,
+  Widget _banner(ColorScheme scheme) {
+    return SizedBox(
+      height: 148,
+      width: double.infinity,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            'assets/images/login-campus.jpg',
+            fit: BoxFit.cover,
+            errorBuilder: (context, _, _) => Container(
+              color: scheme.primaryContainer,
+              child: Icon(
+                Icons.school_outlined,
+                color: scheme.primary,
+                size: 48,
+              ),
             ),
           ),
-        ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.12),
+                  Colors.black.withValues(alpha: 0.52),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 20,
+            bottom: 16,
+            child: _pill(scheme),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _pill(BuildContext context) {
+  Widget _pill(ColorScheme scheme) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.primaryLight,
+        color: scheme.surface.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -128,8 +136,8 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
           Container(
             width: 8,
             height: 8,
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
+            decoration: BoxDecoration(
+              color: scheme.primary,
               shape: BoxShape.circle,
             ),
           ),
@@ -138,8 +146,8 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
             'Admin Portal',
             style: TextStyle(
               fontWeight: FontWeight.w700,
-              color: AppColors.primary,
-              fontSize: 13,
+              color: scheme.primary,
+              fontSize: 12.5,
             ),
           ),
         ],
@@ -150,170 +158,193 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F6),
+      backgroundColor: isDark ? scheme.surfaceContainerLowest : scheme.surfaceContainer,
       body: SafeArea(
         child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 430),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _banner(context),
-                  const SizedBox(height: 24),
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainer,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: Image.asset(
-                      'assets/icons/borrowcircle_icon.jpeg',
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, _, __) => Icon(
-                        Icons.build_circle_outlined,
-                        color: scheme.primary,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _pill(context),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Welcome back',
-                    style: TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      color: scheme.onSurface,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Sign in to manage BorrowCircle.',
-                    style: TextStyle(
-                      fontSize: 15,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 32),
-                  if (_error != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.errorLight,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: AppColors.error.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.error_outline,
-                            color: AppColors.error,
-                            size: 18,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 450),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: scheme.outlineVariant),
+                  boxShadow: isDark
+                      ? null
+                      : [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.06),
+                            blurRadius: 28,
+                            offset: const Offset(0, 12),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              _error!,
-                              style: TextStyle(
-                                color: AppColors.error,
-                                fontSize: 13,
+                        ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _banner(scheme),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 24, 28, 28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: scheme.primaryContainer,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.asset(
+                                    'assets/icons/borrowcircle_icon.jpeg',
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, _, _) => Icon(
+                                      Icons.admin_panel_settings_outlined,
+                                      color: scheme.primary,
+                                      size: 24,
+                                    ),
+                                  ),
+                                ),
                               ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Welcome back',
+                                      style: TextStyle(
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.3,
+                                        color: scheme.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Sign in to manage BorrowCircle',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 24),
+                          if (_error != null) ...[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: scheme.errorContainer,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: scheme.error.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    Icons.error_outline_rounded,
+                                    color: scheme.error,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      _error!,
+                                      style: TextStyle(
+                                        color: scheme.error,
+                                        fontSize: 13,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                          ],
+                          Form(
+                            key: _formKey,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                AppTextField(
+                                  controller: _email,
+                                  label: 'Admin email',
+                                  hint: 'Enter your admin email',
+                                  suffixIcon: Icons.mail_outline_rounded,
+                                  keyboardType: TextInputType.emailAddress,
+                                  validator: Validators.email,
+                                ),
+                                const SizedBox(height: 18),
+                                AppTextField(
+                                  controller: _password,
+                                  label: 'Password',
+                                  hint: 'Enter your password',
+                                  isPassword: true,
+                                  validator: Validators.password,
+                                ),
+                                const SizedBox(height: 24),
+                                SizedBox(
+                                  height: 52,
+                                  child: PrimaryButton(
+                                    text: 'Sign in',
+                                    isLoading: _loading,
+                                    onPressed: _loading ? null : _login,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainer.withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: scheme.outlineVariant),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 16,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Restricted access for BorrowCircle administrators.',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 20),
                   ],
-                  Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        AppTextField(
-                          controller: _email,
-                          label: 'Admin email',
-                          hint: 'Enter your admin email',
-                          suffixIcon: Icons.mail_outline,
-                          keyboardType: TextInputType.emailAddress,
-                          validator: Validators.email,
-                        ),
-                        const SizedBox(height: 20),
-                        AppTextField(
-                          controller: _password,
-                          label: 'Password',
-                          hint: 'Enter your password',
-                          isPassword: true,
-                          validator: Validators.password,
-                        ),
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: () {},
-                            child: const Text(
-                              'Forgot password?',
-                              style: TextStyle(fontSize: 13),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-                        SizedBox(
-                          height: 56,
-                          child: PrimaryButton(
-                            text: 'Sign in',
-                            isLoading: _loading,
-                            onPressed: _loading ? null : _login,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.lock_outline,
-                          size: 16,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Restricted access for BorrowCircle administrators.',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'BorrowCircle Admin · Secure sign-in',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

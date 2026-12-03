@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/browser_client.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -57,12 +60,26 @@ import 'package:borrowcircle/presentation/viewmodels/task_viewmodel.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  if (kIsWeb) {
+    usePathUrlStrategy();
+  }
+
   // SharedPreferences is used to persist the JWT token across app restarts.
   final prefs = await SharedPreferences.getInstance();
 
   // API client handles HTTP requests and automatically attaches the session
-  // cookies. Every repository receives this same instance.
-  final apiClient = ApiClient(http.Client(), prefs);
+  // cookies. Every repository receives this same instance. On web we must opt
+  // in to sending cross-origin credentials (the httpOnly auth cookies), which
+  // the default fetch-based client does not do.
+  final http.Client httpClient;
+  if (kIsWeb) {
+    final browser = BrowserClient();
+    browser.withCredentials = true;
+    httpClient = browser;
+  } else {
+    httpClient = http.Client();
+  }
+  final apiClient = ApiClient(httpClient, prefs);
 
   // Repository implementations backed by the Express API.
   final authRepository = AuthRepositoryImpl(apiClient, prefs);
@@ -122,13 +139,27 @@ void main() async {
 
         // Web-only admin viewmodels (no mobile UI entry point; routes are
         // guarded by role == 'admin' inside each admin screen).
-        ChangeNotifierProvider(create: (_) => AdminDashboardViewModel(adminRepository)),
-        ChangeNotifierProvider(create: (_) => AdminUsersViewModel(adminRepository)),
-        ChangeNotifierProvider(create: (_) => AdminItemsViewModel(adminRepository)),
-        ChangeNotifierProvider(create: (_) => AdminRequestsViewModel(adminRepository)),
-        ChangeNotifierProvider(create: (_) => AdminLoansViewModel(adminRepository)),
-        ChangeNotifierProvider(create: (_) => AdminReviewsViewModel(adminRepository)),
-        ChangeNotifierProvider(create: (_) => AdminSupportChatsViewModel(adminRepository)),
+        ChangeNotifierProvider(
+          create: (_) => AdminDashboardViewModel(adminRepository),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => AdminUsersViewModel(adminRepository),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => AdminItemsViewModel(adminRepository),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => AdminRequestsViewModel(adminRepository),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => AdminLoansViewModel(adminRepository),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => AdminReviewsViewModel(adminRepository),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => AdminSupportChatsViewModel(adminRepository),
+        ),
       ],
       child: const BorrowCircleApp(),
     ),

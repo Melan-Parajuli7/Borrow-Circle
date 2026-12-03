@@ -73,16 +73,20 @@ class AdminLoansViewModel extends BaseViewModel {
   bool get hasActiveFilters => _status != null || _stage != null || _search.isNotEmpty;
 
   /// Loads the first page of loans.
-  Future<void> load() async {
+  Future<void> load() async => goToPage(1);
+
+  /// Loads a specific 1-based [page] of loans, replacing the current rows.
+  Future<void> goToPage(int page) async {
+    final target = page < 1 ? 1 : page;
     await runWithLoading(() async {
-      _page = 1;
       final result = await _repository.getLoans(
         status: _status,
         stage: _stage,
         search: _search.isEmpty ? null : _search,
-        page: 1,
+        page: target,
         limit: _limit,
       );
+      _page = target;
       _loans
         ..clear()
         ..addAll(result.data);

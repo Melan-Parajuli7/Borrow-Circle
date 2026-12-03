@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/constants/colors.dart';
+import 'json_helpers.dart';
 
 /// Task model for personal task management in the profile section.
 ///
@@ -49,7 +50,7 @@ class TaskModel {
     id: json['id'] as String,
     title: json['title'] as String,
     description: json['description'] as String? ?? '',
-    isCompleted: json['isCompleted'] as bool? ?? false,
+    isCompleted: parseBool(json['isCompleted']),
     priority: json['priority'] as String? ?? 'medium',
     category: json['category'] as String? ?? 'Personal',
     dueDate: json['dueDate'] as String?,

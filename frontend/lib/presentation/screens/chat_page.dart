@@ -74,6 +74,21 @@ class _ChatPageBodyState extends State<_ChatPageBody> {
   final _scroll = ScrollController();
   var _renderedMessageCount = -1;
 
+  /// Turns a raw `error.toString()` (e.g. "ClientException: ...") into a
+  /// short, user-facing message without the exception class prefix.
+  String _friendlyError(String raw) {
+    var msg = raw.replaceFirst(
+      RegExp(r'^(ClientException|Exception|HttpException)\s*:\s*'),
+      '',
+    );
+    msg = msg.replaceFirst(RegExp(r'^Failed to connect\s*:\s*'), '');
+    if (msg.contains('SocketException') || msg.contains('Connection refused')) {
+      return 'Cannot reach the server. Check your connection and try again.';
+    }
+    if (msg.isEmpty) return 'Something went wrong. Please try again.';
+    return msg;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -111,7 +126,15 @@ class _ChatPageBodyState extends State<_ChatPageBody> {
 
     if (_renderedMessageCount != vm.messages.length && vm.messages.isNotEmpty) {
       _renderedMessageCount = vm.messages.length;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollBottom());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          // Only follow new messages when the user is already at the bottom,
+          // so scrolling up to read older messages isn't hijacked.
+          final atBottom =
+              _scroll.position.pixels >= _scroll.position.maxScrollExtent - 100;
+          if (atBottom) _scrollBottom();
+        }
+      });
     }
 
     return Scaffold(
@@ -139,44 +162,85 @@ class _ChatPageBodyState extends State<_ChatPageBody> {
                 ),
               ),
             Expanded(
-              child: vm.isLoading && vm.messages.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
-                  : vm.messages.isEmpty
-                  ? ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: vm.isLoading && vm.messages.isEmpty
+                      ? const Center(child: CircularProgressIndicator())
+                      : vm.messages.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            SizedBox(
+                              height: MediaQuery.of(context).size.height * 0.6,
+                              child: const EmptyState(
+                                icon: Icons.chat_bubble_outline,
+                                title: 'No messages yet',
+                                message:
+                                    'Send a message to start the conversation.',
+                              ),
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          controller: _scroll,
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          itemCount: vm.messages.length,
+                          itemBuilder: (context, i) => MessageBubble(
+                            message: vm.messages[i],
+                            isMine: vm.messages[i].isSentBy(meId),
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            if (vm.error != null)
+              Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 960),
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.errorContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
                       children: [
-                        SizedBox(
-                          height: MediaQuery.of(context).size.height * 0.6,
-                          child: const EmptyState(
-                            icon: Icons.chat_bubble_outline,
-                            title: 'No messages yet',
-                            message:
-                                'Send a message to start the conversation.',
+                        Icon(
+                          Icons.error_outline,
+                          color: scheme.error,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _friendlyError(vm.error!),
+                            style: TextStyle(
+                              color: scheme.onErrorContainer,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
                       ],
-                    )
-                  : ListView.builder(
-                      controller: _scroll,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      reverse: false,
-                      itemCount: vm.messages.length,
-                      itemBuilder: (context, i) => MessageBubble(
-                        message: vm.messages[i],
-                        isMine: vm.messages[i].isSentBy(meId),
-                      ),
                     ),
-            ),
-            if (vm.error != null)
-              Container(
-                padding: const EdgeInsets.all(8),
-                alignment: Alignment.center,
-                child: Text(
-                  vm.error!,
-                  style: TextStyle(color: scheme.error, fontSize: 13),
+                  ),
                 ),
               ),
-            ChatInputField(onSend: context.read<ChatViewModel>().sendMessage),
+            Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: ChatInputField(
+                  onSend: context.read<ChatViewModel>().sendMessage,
+                ),
+              ),
+            ),
           ],
         ),
       ),

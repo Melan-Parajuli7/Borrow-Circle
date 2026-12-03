@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -187,10 +188,26 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<UserModel?> restoreSession() async {
-    if (_prefs.getString(AppConstants.refreshTokenKey) == null) return null;
+    // Browsers keep auth cookies httpOnly, so their values cannot be read from
+    // SharedPreferences. Ask the API to restore the web session from cookies.
+    if (!kIsWeb && _prefs.getString(AppConstants.refreshTokenKey) == null) {
+      return null;
+    }
     try {
       return await getMe();
-    } on AppException {
+    } on AppException catch (error) {
+      // A 401 normally means the short-lived access token expired (15 min).
+      // Rotate the refresh token once and retry the profile endpoint so a
+      // plain page refresh does not kick the user out while their refresh
+      // session (7 d) is still valid. Any other failure — no session at all,
+      // an expired refresh token, or a permanent error — logs the user out.
+      if (error.statusCode == 401 && await _apiClient.refreshSession()) {
+        try {
+          return await getMe();
+        } on AppException {
+          return null;
+        }
+      }
       return null;
     }
   }

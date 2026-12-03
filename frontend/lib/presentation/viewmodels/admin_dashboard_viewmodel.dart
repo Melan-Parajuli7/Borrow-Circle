@@ -3,6 +3,8 @@ import '../../data/models/admin_user.dart';
 import '../../data/models/admin_item.dart';
 import '../../data/models/admin_request.dart';
 import '../../data/models/admin_loan.dart';
+import '../../data/models/admin_review.dart';
+import '../../data/models/admin_chat.dart';
 import '../../data/models/paged.dart';
 import '../../data/repositories/admin_repository.dart';
 import 'base_viewmodel.dart';
@@ -39,33 +41,54 @@ class AdminDashboardViewModel extends BaseViewModel {
   /// The newest loans.
   List<AdminLoan> get newLoans => _newLoans;
 
+  final List<AdminReview> _newReviews = [];
+  /// The newest reviews.
+  List<AdminReview> get newReviews => _newReviews;
+
+  final List<AdminSupportChat> _newSupportChats = [];
+  /// The newest support conversations.
+  List<AdminSupportChat> get newSupportChats => _newSupportChats;
+
   /// Loads the dashboard counters and the newest rows of each collection.
+  ///
+  /// Each section is loaded independently: if one endpoint fails (e.g. reviews
+  /// or support chats) the rest still render, so a single bad call never
+  /// blanks the whole dashboard.
   Future<void> load() async {
     await runWithLoading(() async {
+      Future<T?> safe<T>(Future<T> f) async {
+        try {
+          return await f;
+        } catch (_) {
+          return null;
+        }
+      }
+
       final results = await Future.wait([
-        _repository.getDashboardStats(),
-        _repository.getUsers(page: 1, limit: 5),
-        _repository.getItems(page: 1, limit: 5),
-        _repository.getRequests(page: 1, limit: 5),
-        _repository.getLoans(page: 1, limit: 5),
+        safe(_repository.getDashboardStats()),
+        safe(_repository.getUsers(page: 1, limit: 5)),
+        safe(_repository.getItems(page: 1, limit: 5)),
+        safe(_repository.getRequests(page: 1, limit: 5)),
+        safe(_repository.getLoans(page: 1, limit: 5)),
+        safe(_repository.getReviews(page: 1, limit: 5)),
+        safe(_repository.getSupportChats(page: 1, limit: 5)),
       ]);
-      _stats = results[0] as AdminStats;
-      final users = results[1] as Paged<AdminUser>;
-      final items = results[2] as Paged<AdminItem>;
-      final requests = results[3] as Paged<AdminRequest>;
-      final loans = results[4] as Paged<AdminLoan>;
-      _newUsers
-        ..clear()
-        ..addAll(users.data);
-      _newItems
-        ..clear()
-        ..addAll(items.data);
-      _newRequests
-        ..clear()
-        ..addAll(requests.data);
-      _newLoans
-        ..clear()
-        ..addAll(loans.data);
+      final stats = results[0] as AdminStats?;
+      final users = results[1] as Paged<AdminUser>?;
+      final items = results[2] as Paged<AdminItem>?;
+      final requests = results[3] as Paged<AdminRequest>?;
+      final loans = results[4] as Paged<AdminLoan>?;
+      final reviews = results[5] as Paged<AdminReview>?;
+      final supportChats = results[6] as Paged<AdminSupportChat>?;
+      if (stats != null) _stats = stats;
+      if (users != null) _newUsers..clear()..addAll(users.data);
+      if (items != null) _newItems..clear()..addAll(items.data);
+      if (requests != null) _newRequests..clear()..addAll(requests.data);
+      if (loans != null) _newLoans..clear()..addAll(loans.data);
+      if (reviews != null) _newReviews..clear()..addAll(reviews.data);
+      if (supportChats != null) {
+        _newSupportChats..clear()..addAll(supportChats.data);
+      }
     });
   }
 
@@ -77,5 +100,7 @@ class AdminDashboardViewModel extends BaseViewModel {
     _newItems.clear();
     _newRequests.clear();
     _newLoans.clear();
+    _newReviews.clear();
+    _newSupportChats.clear();
   }
 }

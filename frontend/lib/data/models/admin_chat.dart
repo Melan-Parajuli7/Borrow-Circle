@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// A support conversation listed on the admin support-chats screen.
 ///
 /// Only threads where at least one participant is an admin appear here —
@@ -132,7 +134,7 @@ class AdminChatMessage {
     conversationId: (j['conversation_id'] as num).toInt(),
     senderId: (j['sender_id'] as num).toInt(),
     text: j['text'] as String? ?? '',
-    isRead: j['is_read'] as bool? ?? false,
+    isRead: parseBool(j['is_read']),
     createdAt: DateTime.tryParse('${j['created_at']}') ?? DateTime.now(),
     senderName: j['sender_name'] as String? ?? '',
     senderAvatar: j['sender_avatar'] as String?,

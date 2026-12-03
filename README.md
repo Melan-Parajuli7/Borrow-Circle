@@ -9,7 +9,7 @@ The repository contains **three systems** that work together:
 | # | System | Folder | Technology | Runs on |
 |---|--------|--------|------------|---------|
 | 1 | **Mobile App (Frontend)** | `frontend/` | Flutter (Dart) | Android emulator / device |
-| 2 | **Backend API** | `backend/` | Node.js + Express + PostgreSQL | `http://localhost:3000` |
+| 2 | **Backend API** | `backend/` | Node.js + Express + SQLite | `http://localhost:3000` |
 | 3 | **Admin Dashboard** | `frontend/` (Flutter web) | Flutter (Dart) | `flutter run -d chrome` / `flutter build web` |
 
 ---
@@ -86,19 +86,21 @@ static const String baseUrl = 'http://10.0.2.2:5000';
 
 ### 2.2 Backend — Node.js / Express REST API (`backend/`)
 
-The single source of truth for all data, exposed as a REST API. Plain **Express 5** with **raw parameterized SQL** executed against PostgreSQL through the `pg` connection pool.
+The single source of truth for all data, exposed as a REST API. Plain **Express 5** with **raw parameterized SQL** executed against **SQLite** through `better-sqlite3`.
 
 **Folder layout of `backend/src/`:**
 
 | Folder | Responsibility |
 |--------|----------------|
-| `config/` | `config.js` (env access), `db.config.js` (PostgreSQL pool), `multer.config.js` (image uploads), `tokenConfig.js` (token expiry) |
+| `config/` | `config.js` (env access), `db.config.js` (SQLite `better-sqlite3` connection + `pool.query` shim), `multer.config.js` (image uploads), `tokenConfig.js` (token expiry) |
 | `routes/` | URL definitions per resource, mounted under `/api/*` in `app.js` |
 | `controllers/` | HTTP layer: read `req`, call services, send JSON responses |
 | `services/` | business logic and validation |
 | `models/` | all SQL queries (`pool.query`) — the only files that touch the database |
 | `middlewares/` | `auth.middleware.js` (`protect`, `restrictTo`), `error.middleware.js` |
 | `utils/` | `appError.js` (typed HTTP errors), `emailValidator.js` (domain allow-list) |
+
+**Database:** SQLite file at `backend/data/borrowcircle.db` (override with `SQLITE_PATH`). Schema + seed run with `node migrations/run.js` — creates all tables and inserts 4 users (admin + 3), 4–5 items, finished + pending + active borrows, reviews and chat threads. The seed is idempotent (skipped if users already exist).
 
 **API surface** (mounted in `src/app.js`):
 
@@ -164,7 +166,7 @@ admins are ordinary `users` rows with `role = 'admin'`, and every
 |-------|------------|
 | Mobile app | Flutter (Dart SDK ^3.13.4), Provider (MVVM) |
 | Backend API | Node.js, Express 5 |
-| Database | PostgreSQL (via `pg` connection pool) |
+| Database | SQLite (via `better-sqlite3`) |
 | Auth | JWT (httpOnly cookies) + bcrypt password hashing + refresh-token rotation |
 | Admin panel | Flutter web (Dart), Provider (MVVM) |
 | File storage | Local disk (`backend/uploads/`) via Multer |
@@ -182,7 +184,7 @@ admins are ordinary `users` rows with `role = 'admin'`, and every
 |-----------|-------------|
 | **Node.js** | 18 LTS or newer (backend) |
 | **npm** | 9+ (bundled with Node.js, backend) |
-| **PostgreSQL** | 14 or newer, running locally (or reachable over the network) |
+| **SQLite** | built into `better-sqlite3` — no separate server to install |
 | **Flutter SDK** | 3.13+ / Dart ^3.13.4 (mobile app) |
 | **Android Studio** (or VS Code + Flutter extension) | for emulator/device builds |
 | **Git** | to clone the repository |
@@ -198,7 +200,6 @@ admins are ordinary `users` rows with `role = 'admin'`, and every
 | Port | Used by |
 |------|---------|
 | `3000` | Backend API (configurable via `PORT` in `backend/.env`) |
-| `5432` | PostgreSQL |
 | `5000` | Port the Flutter app is configured to call (`app_constants.dart`) — keep the API and this value in sync |
 
 ---
@@ -212,28 +213,19 @@ git clone <repository-url>
 cd BorrowCircle
 ```
 
-### Step 1 — Database (PostgreSQL)
+### Step 1 — Database (SQLite)
 
-1. Install PostgreSQL 14+ and make sure the service is running on port `5432`.
-2. Create the database (any name, e.g. `BorrowCircle`):
+No database server to install — the backend creates a SQLite file at `backend/data/borrowcircle.db` on first run. The schema + seed data are applied with `node migrations/run.js` (Step 2).
 
-```sql
-CREATE DATABASE "BorrowCircle";
-```
-
-3. Create `backend/.env` (copy the existing one and adjust if needed):
+Create `backend/.env` (copy the existing one and adjust if needed):
 
 ```env
 # Server
 PORT=3000
 NODE_ENV=development
 
-# Database
-DB_HOST=localhost
-DB_USER=postgres
-DB_PORT=5432
-DB_PASSWORD=<your-postgres-password>
-DB_NAME=BorrowCircle
+# Database (SQLite file, relative to backend/)
+SQLITE_PATH=./data/borrowcircle.db
 
 # Allowed college email domains (comma separated)
 ALLOWED_EMAIL_DOMAINS=patancollege.edu.np,study.beds.ac.uk
@@ -249,32 +241,18 @@ REFRESH_TOKEN=<google-oauth-refresh-token>
 EMAIL_USER=<gmail-address>
 ```
 
-> **Security:** `.env` currently in the repo contains real credentials. Rotate the JWT secrets, database password, and Gmail OAuth values before any public deployment, and make sure `.env` stays out of commits (it is listed in `backend/.gitignore`).
+> **Security:** keep `.env` out of commits (it is listed in `backend/.gitignore`). Rotate the JWT secrets before any public deployment.
 
 ### Step 2 — Backend API
 
 ```bash
 cd backend
 npm install
-npm start          # nodemon server.js — starts on http://localhost:3000
+node migrations/run.js   # create SQLite schema + seed data (idempotent)
+npm start                # nodemon server.js — starts on http://localhost:3000
 ```
 
-The server connects to PostgreSQL **before** it starts listening (`server.js` awaits `connectDB()`), and exits with an error if the database is unreachable — so you will know immediately if the connection settings are wrong.
-
-Apply the chat-system migration (adds the `role` column, `conversations` and `messages` tables; idempotent — safe to re-run):
-
-```bash
-node migrations/run.js migrations/add_chat_system.sql
-```
-
-Apply the deposit & insurance migration (adds `items.item_value` and the
-`loans` money/payment columns; also idempotent):
-
-```bash
-node migrations/run.js migrations/add_loan_deposit_insurance.sql
-```
-
-Or run both at once: `npm run migrate`.
+The server opens the SQLite database **before** it starts listening (`server.js` awaits `connectDB()`). The schema + seed run is idempotent: it creates `backend/data/borrowcircle.db` with all tables and inserts 4 users (admin + 3), 4–5 items, finished + pending + active borrows, reviews and chat threads; re-running is a no-op once users exist.
 
 Verify: open `http://localhost:3000/health` — you should see `{"status":"ok", ...}`.
 
@@ -322,7 +300,7 @@ Remember to keep the port aligned with the backend's `PORT` (default `3000`) —
 
 | System | Commands |
 |--------|----------|
-| Backend | `cd backend && npm install && npm start` |
+| Backend | `cd backend && npm install && node migrations/run.js && npm start` |
 | Admin (Flutter web) | `cd frontend && flutter pub get && flutter run -d chrome` |
 | Admin (static build) | `cd frontend && flutter build web` |
 | Mobile | `cd frontend && flutter pub get && flutter run` |
@@ -336,13 +314,14 @@ BorrowCircle/
 ├── README.md                     ← this file (main project documentation)
 ├── backend/                      ← SYSTEM 2: Node.js / Express REST API
 │   ├── migrations/
-│   │   ├── add_chat_system.sql   # idempotent SQL migration (roles, chats)
-│   │   └── run.js                # migration runner: node migrations/run.js <file>
+│   │   ├── schema.sql            # SQLite schema (all tables, indexes)
+│   │   ├── seed.js               # idempotent seed data (users, items, borrows, chats)
+│   │   └── run.js                # runner: node migrations/run.js (schema + seed)
 │   ├── src/
 │   │   ├── app.js                # Express app: middleware, CORS, route mounting
 │   │   ├── config/
 │   │   │   ├── config.js         # central access to every env variable
-│   │   │   ├── db.config.js      # PostgreSQL connection pool + connectDB()
+│   │   │   ├── db.config.js      # SQLite (better-sqlite3) connection + pool.query shim
 │   │   │   ├── multer.config.js  # image upload storage & limits
 │   │   │   └── tokenConfig.js    # access/refresh token expiry values
 │   │   ├── controllers/          # user, item, borrowRequests, loan, review, chat, admin
@@ -421,13 +400,9 @@ Because it is a *pool*, concurrent requests reuse a small set of connections ins
 
 | Variable | Purpose | Example |
 |----------|---------|---------|
-| `DB_HOST` | PostgreSQL host | `localhost` |
-| `DB_PORT` | PostgreSQL port | `5432` |
-| `DB_USER` | Database user | `postgres` |
-| `DB_PASSWORD` | User's password | `••••••` |
-| `DB_NAME` | Database name | `BorrowCircle` |
+| `SQLITE_PATH` | Path to the SQLite file (relative to `backend/`) | `./data/borrowcircle.db` |
 
-These are read once in `src/config/config.js` and also used directly in `db.config.js`.
+Read in `src/config/db.config.js`. No host/port/user/password needed — SQLite is a local file.
 
 ### Tables used by the application
 
@@ -442,17 +417,17 @@ These are read once in `src/config/config.js` and also used directly in `db.conf
 | `messages` | chat messages: `conversation_id`, `sender_id`, `text`, `is_read` |
 | `refresh_tokens` | hashed refresh tokens with expiry and revocation flags |
 
-### Migrations
+### Migrations & seed
 
-The chat system was added through a migration script rather than table re-creation:
+The schema and seed data are applied together:
 
 ```bash
 cd backend
-node migrations/run.js migrations/add_chat_system.sql
+node migrations/run.js
 ```
 
-- The SQL file is **idempotent** (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, guarded constraints), so running it twice changes nothing.
-- It adds `users.role`, the `conversations` and `messages` tables, and a trigger that keeps `conversations.updated_at` current.
+- `schema.sql` creates all tables (`users`, `items`, `borrow_requests`, `loans`, `reviews`, `conversations`, `messages`, `refresh_tokens`) with indexes. It is idempotent (`CREATE TABLE IF NOT EXISTS`), so running it twice changes nothing.
+- `seed.js` inserts 4 users (admin + 3), 4–5 items, finished + pending + active borrows, reviews and chat threads. It is idempotent — skipped if users already exist. The default password for every seeded account is `Password123`.
 
 ### Promoting an admin
 

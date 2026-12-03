@@ -8,10 +8,10 @@ import '../../widgets/admin/admin_badge.dart';
 import '../../widgets/admin/admin_detail_card.dart';
 import '../../widgets/admin/admin_gate.dart';
 import '../../widgets/admin/admin_layout.dart';
+import '../../widgets/admin/admin_page_header.dart';
 import '../../widgets/app_widgets.dart';
 
-/// Detail of one borrow request: fields plus approve / reject. Mirrors the
-/// React `/requests/:id` page.
+/// Detail of one borrow request: fields plus approve / reject.
 class AdminRequestDetailScreen extends StatelessWidget {
   const AdminRequestDetailScreen({super.key});
 
@@ -37,31 +37,41 @@ class _RequestDetailBodyState extends State<_RequestDetailBody> {
   @override
   void initState() {
     super.initState();
-    context.read<AdminRequestsViewModel>().loadRequest(widget.id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<AdminRequestsViewModel>().loadRequest(widget.id);
+    });
   }
 
   Future<void> _decide(String action) async {
     final request = context.read<AdminRequestsViewModel>().selectedRequest;
     if (request == null) return;
     final verb = action == 'approve' ? 'Approve' : 'Reject';
+    final isReject = action == 'reject';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$verb this request?'),
-        content: Text(
-          '$verb the request for "${request.itemTitle}" by ${request.requesterName}.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+      builder: (dialogContext) {
+        final dialogScheme = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          title: Text('$verb this request?'),
+          content: Text(
+            '$verb the request for "${request.itemTitle}" by ${request.requesterName}.',
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(verb),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: isReject
+                  ? FilledButton.styleFrom(backgroundColor: dialogScheme.error)
+                  : null,
+              child: Text(verb),
+            ),
+          ],
+        );
+      },
     );
     if (!mounted || ok != true) return;
     final vm = context.read<AdminRequestsViewModel>();
@@ -72,7 +82,10 @@ class _RequestDetailBodyState extends State<_RequestDetailBody> {
     if (updated == null) {
       showSnack(context, vm.error ?? 'Failed to $action request', isError: true);
     } else {
-      if (!mounted) return;
+      showSnack(
+        context,
+        action == 'approve' ? 'Request approved' : 'Request rejected',
+      );
       Navigator.of(context).pushNamedAndRemoveUntil(
         AdminRoutes.requests,
         (route) => false,
@@ -86,125 +99,211 @@ class _RequestDetailBodyState extends State<_RequestDetailBody> {
     final request = vm.selectedRequest;
     final scheme = Theme.of(context).colorScheme;
     final decidable = request != null && request.isDecidable;
+    final narrow = MediaQuery.sizeOf(context).width < 680;
+    final pad = narrow ? 16.0 : 28.0;
 
     return SafeArea(
       child: Column(
         children: [
-          const ScreenHeader(title: 'Request', showBack: true),
+          AdminPageHeader(
+            title: request == null ? 'Request' : 'Request #${request.id}',
+            subtitle: request == null
+                ? 'Loading request…'
+                : '${request.itemTitle} · Requested by ${request.requesterName}',
+            showBack: true,
+            badge: request != null
+                ? AdminBadge(status: request.status, showDot: true)
+                : null,
+            trailing: AdminRefreshButton(
+              loading: vm.isLoading,
+              onPressed: () => vm.loadRequest(widget.id),
+            ),
+          ),
           Expanded(
             child: request == null
-                ? const Center(child: CircularProgressIndicator())
+                ? (vm.error != null
+                    ? ErrorState(
+                        message: vm.error!,
+                        onRetry: () => vm.loadRequest(widget.id),
+                      )
+                    : const Center(child: CircularProgressIndicator()))
                 : SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Request ${request.id}',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '${request.itemTitle} · ${request.requesterName}',
-                          style: TextStyle(color: scheme.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: 20),
-                        AdminDetailCard(
-                          rows: [
-                            AdminDetailRow(
-                              label: 'Item',
-                              value: Text(
-                                request.itemTitle,
-                                style: const TextStyle(fontSize: 13),
-                              ),
+                    padding: EdgeInsets.fromLTRB(pad, 20, pad, 28),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AdminDetailCard(
+                              title: 'Borrow request details',
+                              icon: Icons.request_quote_outlined,
+                              rows: [
+                                AdminDetailRow(
+                                  label: 'Item',
+                                  value: Text(request.itemTitle),
+                                ),
+                                AdminDetailRow(
+                                  label: 'Requester',
+                                  value: Text(request.requesterName),
+                                ),
+                                AdminDetailRow(
+                                  label: 'Status',
+                                  value: AdminBadge(
+                                    status: request.status,
+                                    showDot: true,
+                                  ),
+                                ),
+                                AdminDetailRow(
+                                  label: 'Borrow period',
+                                  value: Text(
+                                    '${Fmt.day(request.startDate)} → ${Fmt.day(request.endDate)} '
+                                    '(${Fmt.daysText(Fmt.totalDays(request.startDate, request.endDate))})',
+                                  ),
+                                ),
+                                AdminDetailRow(
+                                  label: 'Message',
+                                  value: Text(
+                                    (request.message == null ||
+                                            request.message!.trim().isEmpty)
+                                        ? '—'
+                                        : request.message!,
+                                  ),
+                                ),
+                                AdminDetailRow(
+                                  label: 'Submitted',
+                                  value: Text(
+                                    Fmt.day(
+                                      request.createdAt?.toIso8601String() ?? '',
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            AdminDetailRow(
-                              label: 'Requester',
-                              value: Text(
-                                request.requesterName,
-                                style: const TextStyle(fontSize: 13),
+                            const SizedBox(height: 18),
+                            Container(
+                              padding: const EdgeInsets.all(18),
+                              decoration: BoxDecoration(
+                                color: scheme.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: scheme.outlineVariant,
+                                ),
                               ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Status',
-                              value: AdminBadge(status: request.status),
-                            ),
-                            AdminDetailRow(
-                              label: 'From',
-                              value: Text(
-                                Fmt.day(request.startDate),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'To',
-                              value: Text(
-                                Fmt.day(request.endDate),
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Message',
-                              value: Text(
-                                request.message ?? '—',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            AdminDetailRow(
-                              label: 'Created',
-                              value: Text(
-                                Fmt.day(request.createdAt?.toIso8601String() ?? ''),
-                                style: const TextStyle(fontSize: 13),
-                              ),
+                              child: decidable
+                                  ? Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Text(
+                                          'Admin override',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: scheme.onSurface,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Approve or reject this pending borrow request directly.',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 14),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: SizedBox(
+                                                height: 48,
+                                                child: FilledButton.icon(
+                                                  onPressed: vm.isLoading
+                                                      ? null
+                                                      : () => _decide('approve'),
+                                                  style: FilledButton.styleFrom(
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        12,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  icon: const Icon(
+                                                    Icons.check_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  label: const Text(
+                                                    'Approve request',
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: SizedBox(
+                                                height: 48,
+                                                child: OutlinedButton.icon(
+                                                  onPressed: vm.isLoading
+                                                      ? null
+                                                      : () => _decide('reject'),
+                                                  style: OutlinedButton.styleFrom(
+                                                    minimumSize:
+                                                        const Size(0, 48),
+                                                    foregroundColor:
+                                                        scheme.error,
+                                                    side: BorderSide(
+                                                      color: scheme.error
+                                                          .withValues(
+                                                        alpha: 0.6,
+                                                      ),
+                                                    ),
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        12,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  icon: const Icon(
+                                                    Icons.close_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  label: const Text(
+                                                    'Reject request',
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    )
+                                  : Row(
+                                      children: [
+                                        Icon(
+                                          Icons.info_outline_rounded,
+                                          size: 18,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            'A decision has already been recorded for this request.',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 24),
-                        if (decidable) ...[
-                          Row(
-                            children: [
-                              Expanded(
-                                child: SizedBox(
-                                  height: 56,
-                                  child: OutlinedButton(
-                                    onPressed: vm.isLoading
-                                        ? null
-                                        : () => _decide('approve'),
-                                    child: const Text('Approve'),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: SizedBox(
-                                  height: 56,
-                                  child: OutlinedButton(
-                                    onPressed: vm.isLoading
-                                        ? null
-                                        : () => _decide('reject'),
-                                    child: const Text('Reject'),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ] else ...[
-                          SizedBox(
-                            width: double.infinity,
-                            height: 56,
-                            child: OutlinedButton(
-                              onPressed: null,
-                              child: const Text(
-                                'Decision already made',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
                   ),
           ),

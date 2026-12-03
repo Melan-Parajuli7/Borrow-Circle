@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// Generic paginated response wrapper.
 ///
 /// Contains the list of items for the current page, pagination metadata,
@@ -45,7 +47,7 @@ class Paged<T> {
     final total = (json['total'] as num?)?.toInt() ?? data.length;
     final page = (json['page'] as num?)?.toInt() ?? 1;
     final limit = (json['limit'] as num?)?.toInt() ?? data.length;
-    final hasMore = (json['has_more'] as bool?) ?? false;
+    final hasMore = parseBool(json['has_more']);
 
     return Paged<T>(
       data: data,

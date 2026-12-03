@@ -57,13 +57,13 @@ class AdminReview {
   /// Expects keys: `id`, `loan_id`, `item_id`, `item_title`, `reviewer_id`,
   /// `reviewee_id`, `rating`, `comment`, `created_at`.
   factory AdminReview.fromJson(Map<String, dynamic> j) => AdminReview(
-    id: (j['id'] as num).toInt(),
-    loanId: (j['loan_id'] as num).toInt(),
-    itemId: (j['item_id'] as num).toInt(),
+    id: (j['id'] as num?)?.toInt() ?? 0,
+    loanId: (j['loan_id'] as num?)?.toInt() ?? 0,
+    itemId: (j['item_id'] as num?)?.toInt() ?? 0,
     itemTitle: j['item_title'] as String? ?? '',
-    reviewerId: (j['reviewer_id'] as num).toInt(),
+    reviewerId: (j['reviewer_id'] as num?)?.toInt() ?? 0,
     reviewerName: j['reviewer_name'] as String?,
-    revieweeId: (j['reviewee_id'] as num).toInt(),
+    revieweeId: (j['reviewee_id'] as num?)?.toInt() ?? 0,
     revieweeName: j['reviewee_name'] as String?,
     rating: (j['rating'] as num?)?.toInt() ?? 0,
     comment: j['comment'] as String?,

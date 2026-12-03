@@ -51,15 +51,19 @@ class AdminReviewsViewModel extends BaseViewModel {
   bool get hasActiveFilters => _rating != null || _search.isNotEmpty;
 
   /// Loads the first page of reviews.
-  Future<void> load() async {
+  Future<void> load() async => goToPage(1);
+
+  /// Loads a specific 1-based [page] of reviews, replacing the current rows.
+  Future<void> goToPage(int page) async {
+    final target = page < 1 ? 1 : page;
     await runWithLoading(() async {
-      _page = 1;
       final result = await _repository.getReviews(
         rating: _rating,
         search: _search.isEmpty ? null : _search,
-        page: 1,
+        page: target,
         limit: _limit,
       );
+      _page = target;
       _reviews
         ..clear()
         ..addAll(result.data);

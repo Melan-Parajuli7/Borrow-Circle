@@ -50,15 +50,19 @@ class AdminUsersViewModel extends BaseViewModel {
   bool get hasActiveFilters => _search.isNotEmpty || _role != null;
 
   /// Loads the first page of accounts.
-  Future<void> load() async {
+  Future<void> load() async => goToPage(1);
+
+  /// Loads a specific 1-based [page] of accounts, replacing the current rows.
+  Future<void> goToPage(int page) async {
+    final target = page < 1 ? 1 : page;
     await runWithLoading(() async {
-      _page = 1;
       final result = await _repository.getUsers(
         search: _search.isEmpty ? null : _search,
         role: _role,
-        page: 1,
+        page: target,
         limit: _limit,
       );
+      _page = target;
       _users
         ..clear()
         ..addAll(result.data);
@@ -132,6 +136,7 @@ class AdminUsersViewModel extends BaseViewModel {
       final updated = await _repository.updateUserRole(userId, role);
       final index = _users.indexWhere((u) => u.id == userId);
       if (index != -1) _users[index] = updated;
+      if (_selected?.id == userId) _selected = updated;
       return updated;
     })) != null;
   }

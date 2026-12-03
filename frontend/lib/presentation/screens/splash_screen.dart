@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -27,8 +28,12 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   /// Waits for the login check AND at least 1.5 seconds so the logo is visible,
-  /// then navigates to home or welcome.
+  /// then navigates to home or welcome. On the web build, if the browser path
+  /// points at the admin portal (`/admin...`), the splash stays out of the way
+  /// and lets the admin route render instead of forcing the mobile flow.
   Future<void> _start() async {
+    if (kIsWeb && Uri.base.path.startsWith('/admin')) return;
+
     final authViewModel = context.read<AuthViewModel>();
 
     await Future.wait([

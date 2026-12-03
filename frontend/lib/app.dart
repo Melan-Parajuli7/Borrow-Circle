@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
@@ -51,21 +52,18 @@ class BorrowCircleApp extends StatelessWidget {
             theme: AppTheme.light,
             darkTheme: AppTheme.dark,
             themeMode: mode,
-            // The splash screen performs the session check and redirects to
-            // either Home or Welcome accordingly.
-            initialRoute: AppRoutes.splash,
-            routes: {
-              ...AppRoutes.routes,
-              // Web-only admin dashboard; no mobile navigation entry points
-              // to these routes, so the phone UI is unchanged.
-              ...AdminRoutes.routes,
-            },
-            // Fallback for any route not declared in [AppRoutes.routes].
+            // The web build uses the browser path so /admin opens the admin
+            // portal while / continues to open the mobile app. Computed once
+            // from the current URL so a session-restore rebuild cannot flip an
+            // admin path back to the mobile splash.
+            initialRoute: kIsWeb && Uri.base.path.startsWith(AdminRoutes.root)
+                ? Uri.base.path
+                : AppRoutes.splash,
+            routes: {...AppRoutes.routes, if (kIsWeb) ...AdminRoutes.routes},
+            // Resolve the web-only admin root and show a fallback for unknown
+            // routes.
             onGenerateRoute: (settings) {
-              // The admin dashboard root redirects to the admin login screen;
-              // the login screen itself redirects already-signed-in admins
-              // straight to the dashboard.
-              if (settings.name == AdminRoutes.root) {
+              if (kIsWeb && settings.name == AdminRoutes.root) {
                 return MaterialPageRoute(
                   builder: (_) => const AdminLoginScreen(),
                 );

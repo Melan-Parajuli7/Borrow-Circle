@@ -1,3 +1,5 @@
+import 'json_helpers.dart';
+
 /// Public summary of the loan that currently has an item out.
 ///
 /// It only carries the dates and the borrower's display name so the item page
@@ -247,10 +249,10 @@ class ItemModel {
     category: j['category'] as String?,
     condition: j['condition'] as String? ?? 'good',
     ownerId: (j['owner_id'] as num).toInt(),
-    isGroupItem: j['is_group_item'] as bool? ?? false,
+    isGroupItem: parseBool(j['is_group_item']),
     groupName: j['group_name'] as String?,
-    isAvailable: j['is_available'] as bool? ?? true,
-    isOnLoan: j['is_on_loan'] as bool? ?? false,
+    isAvailable: parseBool(j['is_available'], fallback: true),
+    isOnLoan: parseBool(j['is_on_loan']),
     ownerName: j['owner_name'] as String? ?? '',
     ownerAvatar: j['owner_avatar'] as String?,
     createdAt: DateTime.tryParse('${j['created_at']}'),

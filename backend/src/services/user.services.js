@@ -81,7 +81,8 @@ const register = async ({ full_name, email, password } = {}) => {
     const user = await User.create({ full_name, email, password: hashed });
     return issueTokens(user);
   } catch (err) {
-    if (err.code === "23505")
+    // SQLite unique-constraint error (duplicate email)
+    if (err.code && String(err.code).includes("SQLITE_CONSTRAINT"))
       throw new AppError("Email already registered", 409);
     throw err;
   }

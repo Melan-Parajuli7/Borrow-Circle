@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../core/constants/colors.dart';
 import '../../../data/models/admin_loan.dart';
 import '../../../presentation/routes/admin_routes.dart';
 import '../../../presentation/utils/format.dart';
 import '../../viewmodels/admin_loans_viewmodel.dart';
 import '../../widgets/admin/admin_badge.dart';
+import '../../widgets/admin/admin_cell_main.dart';
 import '../../widgets/admin/admin_data_table.dart';
 import '../../widgets/admin/admin_filter_bar.dart';
 import '../../widgets/admin/admin_gate.dart';
 import '../../widgets/admin/admin_layout.dart';
+import '../../widgets/admin/admin_page_header.dart';
 import '../../widgets/app_widgets.dart';
 
-/// Admin loans screen: every loan with status/stage/search filters. Mirrors
-/// the React `/loans` page (read-only for admins).
+/// Admin loans screen: every loan with status/stage/search filters.
 class AdminLoansScreen extends StatefulWidget {
   const AdminLoansScreen({super.key});
 
@@ -51,9 +51,25 @@ class _AdminLoansScreenState extends State<AdminLoansScreen> {
     );
   }
 
+  Future<void> _clear() async {
+    setState(() {
+      _search.clear();
+      _status = null;
+      _stage = null;
+    });
+    await context.read<AdminLoansViewModel>().clearFilters();
+  }
+
+  void _openDetail(AdminLoan l) {
+    Navigator.of(context).pushNamed(AdminRoutes.loanDetail, arguments: l.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<AdminLoansViewModel>();
+    final scheme = Theme.of(context).colorScheme;
+    final narrow = MediaQuery.sizeOf(context).width < 680;
+    final pad = narrow ? 16.0 : 28.0;
 
     return AdminLayout(
       currentRoute: AdminRoutes.loans,
@@ -61,200 +77,157 @@ class _AdminLoansScreenState extends State<AdminLoansScreen> {
         child: SafeArea(
           child: Column(
             children: [
-              const ScreenHeader(title: 'Loans', showBack: false),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                child: AdminFilterBar(
-                  controller: _search,
-                  searchLabel: 'Search loans',
-                  search: _search.text,
-                  onSearchChanged: (t) => _search.text = t,
-                  filterLabel: 'Status',
-                  filterValue: _status,
-                  filterItems: const [
-                    AdminFilterOption(value: 'active', label: 'Active'),
-                    AdminFilterOption(value: 'overdue', label: 'Overdue'),
-                    AdminFilterOption(value: 'returned', label: 'Returned'),
-                  ],
-                  onFilterChanged: (v) => setState(() => _status = v),
-                  filterLabel2: 'Stage',
-                  filterValue2: _stage,
-                  filterItems2: const [
-                    AdminFilterOption(
-                        value: 'awaiting_handover', label: 'Awaiting handover'),
-                    AdminFilterOption(value: 'on_loan', label: 'On loan'),
-                    AdminFilterOption(value: 'overdue', label: 'Overdue'),
-                    AdminFilterOption(value: 'returned', label: 'Returned'),
-                  ],
-                  onFilterChanged2: (v) => setState(() => _stage = v),
-                  onSubmit: _apply,
+              AdminPageHeader(
+                title: 'Loans',
+                subtitle: 'Track handovers, active borrows, overdue & returned loans',
+                badge: vm.total > 0
+                    ? AdminBadge(
+                        status: 'user',
+                        textOverride: '${Fmt.count(vm.total)} loans',
+                      )
+                    : null,
+                trailing: AdminRefreshButton(
+                  loading: vm.isLoading,
+                  onPressed: () => vm.goToPage(vm.page),
                 ),
               ),
-              const SizedBox(height: 10),
               Expanded(
-                child: vm.isLoading && vm.loans.isEmpty
-                    ? const Center(child: CircularProgressIndicator())
-                    : vm.error != null && vm.loans.isEmpty
-                    ? ErrorState(message: vm.error!, onRetry: _apply)
-                    : Column(
-                        children: [
-                          AdminDataTable<AdminLoan>(
-                            rows: vm.loans,
-                            loadingMore: vm.isLoadingMore,
-                            columns: [
-                              AdminDataColumn<AdminLoan>(
-                                label: 'Item',
-                                render: (l) => _CellMain(
-                                  context,
-                                  l.itemTitle,
-                                  sub: l.borrowerName,
-                                  onTap: () => Navigator.of(context)
-                                      .pushNamed(
-                                        AdminRoutes.loanDetail,
-                                        arguments: l.id,
-                                      ),
-                                ),
-                              ),
-                              AdminDataColumn<AdminLoan>(
-                                label: 'Owner',
-                                render: (l) => Text(
-                                  l.ownerName,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              AdminDataColumn<AdminLoan>(
-                                label: 'Stage',
-                                render: (l) => AdminBadge(status: l.stage),
-                              ),
-                              AdminDataColumn<AdminLoan>(
-                                label: 'Status',
-                                render: (l) => AdminBadge(status: l.status),
-                              ),
-                              AdminDataColumn<AdminLoan>(
-                                label: 'Created',
-                                render: (l) => Text(
-                                  Fmt.day(l.createdAt?.toIso8601String() ?? ''),
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              AdminDataColumn<AdminLoan>(
-                                label: 'Actions',
-                                render: (l) => Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    InkWell(
-                                      onTap: () => Navigator.of(context)
-                                          .pushNamed(
-                                            AdminRoutes.loanDetail,
-                                            arguments: l.id,
-                                          ),
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(8),
-                                        child: Text(
-                                          'View',
-                                          style: TextStyle(fontSize: 13),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          _Pager(
-                            page: vm.page,
-                            totalPages: (vm.total / vm.limit).ceil().clamp(1, 1000),
-                            total: vm.total,
-                            label: 'loans',
-                            onPageChanged: (p) async {
-                              await vm.load();
-                              for (var i = 1; i < p && vm.hasMore; i++) {
-                                await vm.loadMore();
-                              }
-                            },
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(pad, 18, pad, 20),
+                  child: Column(
+                    children: [
+                      AdminFilterBar(
+                        controller: _search,
+                        searchLabel: 'Search by item, borrower or owner…',
+                        search: _search.text,
+                        onSearchChanged: (_) {},
+                        filterLabel: 'Status',
+                        filterValue: _status,
+                        filterItems: const [
+                          AdminFilterOption(value: 'active', label: 'Active'),
+                          AdminFilterOption(value: 'overdue', label: 'Overdue'),
+                          AdminFilterOption(
+                            value: 'returned',
+                            label: 'Returned',
                           ),
                         ],
+                        onFilterChanged: (v) {
+                          setState(() => _status = v);
+                          _apply();
+                        },
+                        filterLabel2: 'Stage',
+                        filterValue2: _stage,
+                        filterItems2: const [
+                          AdminFilterOption(
+                            value: 'awaiting_handover',
+                            label: 'Awaiting handover',
+                          ),
+                          AdminFilterOption(value: 'on_loan', label: 'On loan'),
+                          AdminFilterOption(value: 'overdue', label: 'Overdue'),
+                          AdminFilterOption(
+                            value: 'returned',
+                            label: 'Returned',
+                          ),
+                        ],
+                        onFilterChanged2: (v) {
+                          setState(() => _stage = v);
+                          _apply();
+                        },
+                        hasActiveFilters: vm.hasActiveFilters,
+                        onClear: _clear,
+                        onSubmit: _apply,
                       ),
+                      const SizedBox(height: 16),
+                      Expanded(
+                        child: vm.isLoading && vm.loans.isEmpty
+                            ? const Center(child: CircularProgressIndicator())
+                            : vm.error != null && vm.loans.isEmpty
+                            ? ErrorState(message: vm.error!, onRetry: _apply)
+                            : AdminDataTable<AdminLoan>(
+                                rows: vm.loans,
+                                loadingMore: vm.isLoading,
+                                emptyMessage: 'No loans match your filters.',
+                                onRowTap: _openDetail,
+                                minWidth: 720,
+                                columns: [
+                                  AdminDataColumn<AdminLoan>(
+                                    label: 'Loan & item',
+                                    flex: 3,
+                                    render: (l) => AdminCellMain(
+                                      title: '${Fmt.loanCode(l.id)} · ${l.itemTitle}',
+                                      sub: 'Borrower: ${l.borrowerName}',
+                                      onTap: () => _openDetail(l),
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminLoan>(
+                                    label: 'Owner',
+                                    flex: 2,
+                                    render: (l) => Text(
+                                      l.ownerName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminLoan>(
+                                    label: 'Stage',
+                                    flex: 2,
+                                    render: (l) => AdminBadge(
+                                      status: l.stage,
+                                      showDot: true,
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminLoan>(
+                                    label: 'Status',
+                                    flex: 2,
+                                    render: (l) => AdminBadge(status: l.status),
+                                  ),
+                                  AdminDataColumn<AdminLoan>(
+                                    label: 'Due date',
+                                    flex: 2,
+                                    render: (l) => Text(
+                                      Fmt.day(l.endDate),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: l.status == 'overdue'
+                                            ? scheme.error
+                                            : scheme.onSurfaceVariant,
+                                        fontWeight: l.status == 'overdue'
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ),
+                                  AdminDataColumn<AdminLoan>(
+                                    label: 'Actions',
+                                    flex: 2,
+                                    alignment: Alignment.centerRight,
+                                    render: (l) => AdminRowActionButton(
+                                      label: 'View',
+                                      icon: Icons.open_in_new_rounded,
+                                      onTap: () => _openDetail(l),
+                                    ),
+                                  ),
+                                ],
+                                footer: AdminPager(
+                                  page: vm.page,
+                                  totalPages: (vm.total / vm.limit)
+                                      .ceil()
+                                      .clamp(1, 1000),
+                                  total: vm.total,
+                                  label: 'loans',
+                                  onPageChanged: vm.goToPage,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
         ),
       ),
-    );
-  }
-}
-
-Widget _CellMain(BuildContext context, String title, {String? sub, VoidCallback? onTap}) {
-  final scheme = Theme.of(context).colorScheme;
-  return InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 13,
-            color: onTap != null ? AppColors.primary : scheme.onSurface,
-          ),
-          overflow: TextOverflow.ellipsis,
-          maxLines: 1,
-        ),
-        if (sub != null && sub.isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text(
-            sub,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            overflow: TextOverflow.ellipsis,
-            maxLines: 1,
-          ),
-        ],
-      ],
-    ),
-  );
-}
-
-/// Simple previous / next pager for admin list screens.
-class _Pager extends StatelessWidget {
-  final int page;
-  final int totalPages;
-  final int total;
-  final String label;
-  final ValueChanged<int> onPageChanged;
-
-  const _Pager({
-    required this.page,
-    required this.totalPages,
-    required this.total,
-    this.label = 'records',
-    required this.onPageChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        Text(
-          'Page $page of $totalPages  ·  $total $label',
-          style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-        ),
-        const SizedBox(width: 12),
-        IconButton(
-          onPressed: page > 1 ? () => onPageChanged(page - 1) : null,
-          icon: const Icon(Icons.chevron_left),
-        ),
-        IconButton(
-          onPressed: page < totalPages ? () => onPageChanged(page + 1) : null,
-          icon: const Icon(Icons.chevron_right),
-        ),
-      ],
     );
   }
 }

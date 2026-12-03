@@ -60,7 +60,7 @@ before(async () => {
       password: PASSWORD_HASH,
     }),
   ]);
-  await pool.query(`UPDATE users SET role='admin' WHERE id=$1`, [admin.id]);
+  await pool.query(`UPDATE users SET role='admin' WHERE id = ?`, [admin.id]);
 
   // A 1000 item borrowed for 8 days:
   //   deposit   = 20% of 1000          = 200
@@ -73,12 +73,12 @@ before(async () => {
     item_value: 1000,
   });
 
-  request = await RequestService.createRequest(borrower, {
+  request = (await RequestService.createRequest(borrower, {
     item_id: item.id,
     start_date: apiDay(3),
     end_date: apiDay(10), // 8 calendar days, both ends included
     message: "for a shoot",
-  });
+  })).request;
 });
 
 after(async () => {
@@ -179,7 +179,7 @@ test("quoteRequest hides the numbers from strangers (403)", async () => {
     () => LoanService.quoteRequest(request.id, stranger),
     (e) => e.statusCode === 403,
   );
-  await pool.query(`DELETE FROM users WHERE id=$1`, [stranger.id]);
+  await pool.query(`DELETE FROM users WHERE id = ?`, [stranger.id]);
 });
 
 // ============================================================================
@@ -440,7 +440,7 @@ test("a zero-value item produces a loan with no charges at all", async () => {
   assert.equal(loan.charges.insurance_amount, 0);
   assert.equal(loan.charges.amount_due, 0);
 
-  await pool.query(`DELETE FROM loans WHERE id=$1`, [loan.id]);
-  await pool.query(`DELETE FROM borrow_requests WHERE id=$1`, [req.id]);
-  await pool.query(`DELETE FROM items WHERE id=$1`, [cheap.id]);
+  await pool.query(`DELETE FROM loans WHERE id = ?`, [loan.id]);
+  await pool.query(`DELETE FROM borrow_requests WHERE id = ?`, [req.id]);
+  await pool.query(`DELETE FROM items WHERE id = ?`, [cheap.id]);
 });

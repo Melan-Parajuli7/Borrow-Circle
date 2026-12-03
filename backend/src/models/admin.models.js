@@ -6,30 +6,30 @@ const { pool } = require("../config/db.config");
 const getStats = async () => {
   const { rows } = await pool.query(
     `SELECT
-        (SELECT COUNT(*)::int FROM users WHERE role = 'user')      AS total_users,
-        (SELECT COUNT(*)::int FROM users WHERE role = 'admin')     AS total_admins,
-        (SELECT COUNT(*)::int FROM items)                         AS total_items,
-        (SELECT COUNT(*)::int FROM items WHERE is_available)      AS available_items,
-        (SELECT COUNT(*)::int FROM borrow_requests)               AS total_requests,
-        (SELECT COUNT(*)::int FROM borrow_requests
-          WHERE status = 'pending')                               AS pending_requests,
-        (SELECT COUNT(*)::int FROM loans)                         AS total_loans,
-        (SELECT COUNT(*)::int FROM loans
-          WHERE status IN ('active', 'overdue'))                  AS active_loans,
-        (SELECT COUNT(*)::int FROM loans
-          WHERE returned_at IS NOT NULL)                          AS returned_loans,
-        (SELECT COUNT(*)::int FROM reviews)                       AS total_reviews,
-        (SELECT COUNT(*)::int FROM messages)                      AS total_messages,
-        (SELECT COUNT(*)::int FROM conversations c
+        (SELECT COUNT(*) FROM users WHERE role = 'user')      AS total_users,
+        (SELECT COUNT(*) FROM users WHERE role = 'admin')     AS total_admins,
+        (SELECT COUNT(*) FROM items)                         AS total_items,
+        (SELECT COUNT(*) FROM items WHERE is_available)      AS available_items,
+        (SELECT COUNT(*) FROM borrow_requests)               AS total_requests,
+        (SELECT COUNT(*) FROM borrow_requests
+          WHERE status = 'pending')                          AS pending_requests,
+        (SELECT COUNT(*) FROM loans)                         AS total_loans,
+        (SELECT COUNT(*) FROM loans
+          WHERE status IN ('active', 'overdue'))             AS active_loans,
+        (SELECT COUNT(*) FROM loans
+          WHERE returned_at IS NOT NULL)                     AS returned_loans,
+        (SELECT COUNT(*) FROM reviews)                       AS total_reviews,
+        (SELECT COUNT(*) FROM messages)                      AS total_messages,
+        (SELECT COUNT(*) FROM conversations c
            JOIN users p1 ON p1.id = c.participant1_id
            JOIN users p2 ON p2.id = c.participant2_id
-          WHERE p1.role = 'admin' OR p2.role = 'admin')           AS support_chats,
-        (SELECT COUNT(*)::int FROM messages m
+          WHERE p1.role = 'admin' OR p2.role = 'admin')      AS support_chats,
+        (SELECT COUNT(*) FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
            JOIN users p1 ON p1.id = c.participant1_id
            JOIN users p2 ON p2.id = c.participant2_id
-          WHERE m.is_read = FALSE
-            AND (p1.role = 'admin' OR p2.role = 'admin'))         AS support_unread`,
+          WHERE m.is_read = 0
+            AND (p1.role = 'admin' OR p2.role = 'admin'))    AS support_unread`,
   );
   return rows[0];
 };
@@ -39,9 +39,9 @@ const getStats = async () => {
 const userHasLoans = async (userId) => {
   const { rows } = await pool.query(
     `SELECT 1 FROM loans
-      WHERE borrower_id = $1 OR owner_id = $1
+      WHERE borrower_id = ? OR owner_id = ?
       LIMIT 1`,
-    [userId],
+    [userId, userId],
   );
   return rows.length > 0;
 };
@@ -50,7 +50,7 @@ const userHasLoans = async (userId) => {
 // reviews), so any loan on the item -- past or active -- blocks the delete.
 const itemHasLoans = async (itemId) => {
   const { rows } = await pool.query(
-    `SELECT 1 FROM loans WHERE item_id = $1 LIMIT 1`,
+    `SELECT 1 FROM loans WHERE item_id = ? LIMIT 1`,
     [itemId],
   );
   return rows.length > 0;

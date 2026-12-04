@@ -1,0 +1,2357 @@
+// Cloudflare Worker REST API for BorrowCircle (backed by Cloudflare D1).
+// Mirrors the Express backend routes (/api/users, /api/admin, /api/items,
+// /api/requests, /api/loans, /api/reviews, /api/chats) so both the React
+// admin dashboard and the Flutter mobile app work against D1.
+
+const ACCESS_TTL_SEC = 15 * 60; // 15m
+const REFRESH_TTL_SEC = 7 * 24 * 60 * 60; // 7d
+const DEFAULT_ACCESS_SECRET = "borrow-circle-d1-access-secret-2026";
+const DEFAULT_REFRESH_SECRET = "borrow-circle-d1-refresh-secret-2026";
+
+const ROLES = ["user", "admin"];
+const CONDITIONS = ["new", "like_new", "good", "fair", "poor"];
+const INSURANCE_TYPES = ["per_loan", "per_day", "per_week"];
+const REQUEST_STATUSES = ["pending", "approved", "rejected", "cancelled"];
+const LOAN_STATUSES = ["active", "overdue", "returned"];
+const LOAN_STAGES = ["awaiting_handover", "on_loan", "overdue", "returned"];
+const PAYMENT_METHODS = ["wallet", "card", "bank"];
+const CHAT_STAGES = ["awaiting_handover", "on_loan", "overdue"];
+
+const DEPOSIT_RATE = 0.2;
+const INSURANCE_RATE = 0.05;
+const DAYS_PER_WEEK = 7;
+const MAX_DAYS = 30;
+const MAX_MESSAGE_TEXT = 5000;
+
+class HttpError extends Error {
+  constructor(message, status = 400, code = null) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// ---- CORS & response helpers ----
+
+function buildCors(request) {
+  const origin = request.headers.get("Origin");
+  return {
+    "Access-Control-Allow-Origin": origin || "*",
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,Authorization",
+    Vary: "Origin",
+  };
+}
+
+function jsonResponse(data, status = 200, cors = {}, extraHeaders = []) {
+  const headers = new Headers(cors);
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  for (const [k, v] of extraHeaders) {
+    headers.append(k, v);
+  }
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+// ---- crypto / JWT helpers ----
+
+const encoder = new TextEncoder();
+
+async function sha256Hex(value) {
+  const buf = await crypto.subtle.digest("SHA-256", encoder.encode(String(value)));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDecode(str) {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function hmacKey(secret, usage) {
+  return crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    [usage],
+  );
+}
+
+async function signJwt(payload, secret, ttlSeconds) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: "HS256", typ: "JWT" };
+  const body = { ...payload, iat: now, exp: now + ttlSeconds };
+  const h = base64UrlEncode(encoder.encode(JSON.stringify(header)));
+  const b = base64UrlEncode(encoder.encode(JSON.stringify(body)));
+  const data = `${h}.${b}`;
+  const key = await hmacKey(secret, "sign");
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(data)));
+  return `${data}.${base64UrlEncode(sig)}`;
+}
+
+async function verifyJwt(token, secret) {
+  try {
+    const parts = String(token || "").split(".");
+    if (parts.length !== 3) return { ok: false, expired: false };
+    const [h, b, s] = parts;
+    const key = await hmacKey(secret, "verify");
+    const valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      base64UrlDecode(s),
+      encoder.encode(`${h}.${b}`),
+    );
+    if (!valid) return { ok: false, expired: false };
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(b)));
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.exp && payload.exp < now) {
+      return { ok: false, expired: true, payload };
+    }
+    return { ok: true, expired: false, payload };
+  } catch {
+    return { ok: false, expired: false };
+  }
+}
+
+function parseCookies(request) {
+  const raw = request.headers.get("Cookie") || "";
+  const out = {};
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (name) {
+      try {
+        out[name] = decodeURIComponent(val);
+      } catch {
+        out[name] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function buildCookieHeaders(url, accessToken, refreshToken) {
+  const secure = url.protocol === "https:";
+  const attrs = secure ? "HttpOnly; SameSite=None; Secure" : "HttpOnly; SameSite=Lax";
+  return [
+    ["Set-Cookie", `accessToken=${accessToken}; Path=/; Max-Age=${ACCESS_TTL_SEC}; ${attrs}`],
+    ["Set-Cookie", `refreshToken=${refreshToken}; Path=/api/users; Max-Age=${REFRESH_TTL_SEC}; ${attrs}`],
+  ];
+}
+
+function clearCookieHeaders(url) {
+  const secure = url.protocol === "https:";
+  const attrs = secure ? "HttpOnly; SameSite=None; Secure" : "HttpOnly; SameSite=Lax";
+  return [
+    ["Set-Cookie", `accessToken=; Path=/; Max-Age=0; ${attrs}`],
+    ["Set-Cookie", `refreshToken=; Path=/api/users; Max-Age=0; ${attrs}`],
+  ];
+}
+
+// ---- parsing / validation helpers ----
+
+async function readBody(request) {
+  const ct = (request.headers.get("Content-Type") || "").toLowerCase();
+  if (ct.includes("multipart/form-data")) {
+    const fd = await request.formData();
+    const body = {};
+    for (const [k, v] of fd.entries()) {
+      if (typeof v === "string") body[k] = v;
+    }
+    return body;
+  }
+  if (ct.includes("application/json")) {
+    try {
+      const parsed = await request.json();
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  const text = await request.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {};
+  }
+}
+
+function parseId(value, label = "id") {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) throw new HttpError(`Invalid ${label}`, 400);
+  return n;
+}
+
+function pageParams(url, defaultLimit = 20) {
+  const page = Math.max(parseInt(url.searchParams.get("page"), 10) || 1, 1);
+  const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit"), 10) || defaultLimit, 1), 50);
+  return { page, limit, offset: (page - 1) * limit };
+}
+
+function paginated(key, rows, total, { page, limit }) {
+  return { [key]: rows, page, limit, total, totalPages: Math.ceil(total / limit) };
+}
+
+function clean(v) {
+  return v === undefined || v === null || String(v).trim() === "" ? undefined : String(v).trim();
+}
+
+function toBoolParam(v) {
+  if (v === undefined || v === null || v === "") return undefined;
+  const s = String(v).toLowerCase();
+  if (s === "true" || s === "1") return true;
+  if (s === "false" || s === "0") return false;
+  throw new HttpError("Invalid boolean filter", 400);
+}
+
+function oneOf(value, allowed, label) {
+  if (value === undefined || value === null || value === "") return undefined;
+  const v = String(value);
+  if (!allowed.includes(v)) {
+    throw new HttpError(`${label} must be one of: ${allowed.join(", ")}`, 400);
+  }
+  return v;
+}
+
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+function isValidDate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+function todayString() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function daysBetween(a, b) {
+  const pa = a.split("-").map(Number);
+  const pb = b.split("-").map(Number);
+  return (Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000;
+}
+
+function durationDays(start, end) {
+  const a = String(start || "").split("-").map(Number);
+  const b = String(end || "").split("-").map(Number);
+  if (a.length !== 3 || b.length !== 3 || a.some(Number.isNaN) || b.some(Number.isNaN)) return 0;
+  return (Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000 + 1;
+}
+
+function generateHandoverCode() {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return String(arr[0] % 1000000).padStart(6, "0");
+}
+
+function randomHex4() {
+  const arr = new Uint16Array(1);
+  crypto.getRandomValues(arr);
+  return arr[0].toString(16).toUpperCase().padStart(4, "0");
+}
+
+// ---- row normalizers (SQLite 0/1 -> JS boolean) ----
+
+function normalizeItem(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    is_group_item: Boolean(row.is_group_item),
+    is_available: Boolean(row.is_available),
+    is_on_loan: Boolean(row.is_on_loan),
+    item_value: Number(row.item_value ?? 0),
+    deposit_amount: Number(row.deposit_amount ?? 0),
+    per_day_charge: Number(row.per_day_charge ?? 0),
+    insurance_amount: Number(row.insurance_amount ?? 0),
+  };
+}
+
+function normalizeRequest(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    item_value: Number(row.item_value ?? 0),
+    deposit_amount: Number(row.deposit_amount ?? 0),
+    per_day_charge: Number(row.per_day_charge ?? 0),
+    insurance_amount: Number(row.insurance_amount ?? 0),
+  };
+}
+
+function normalizeLoan(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    item_value: Number(row.item_value ?? 0),
+    deposit_amount: Number(row.deposit_amount ?? 0),
+    insurance_amount: Number(row.insurance_amount ?? 0),
+    per_day_charge: Number(row.per_day_charge ?? 0),
+    rental_days: Number(row.rental_days ?? 0),
+    rental_total: Number(row.rental_total ?? 0),
+    deposit_paid: Boolean(row.deposit_paid),
+    insurance_paid: Boolean(row.insurance_paid),
+    rental_paid: Boolean(row.rental_paid),
+    deposit_refunded: Boolean(row.deposit_refunded),
+  };
+}
+
+function normalizeMessage(row) {
+  if (!row) return row;
+  return { ...row, is_read: Boolean(row.is_read) };
+}
+
+function presentLoan(loan, user) {
+  const norm = normalizeLoan(loan);
+  const { handover_code, ...rest } = norm;
+  if (
+    (user.id === norm.borrower_id && norm.stage === "awaiting_handover") ||
+    user.role === "admin"
+  ) {
+    rest.handover_code = handover_code;
+  }
+  return rest;
+}
+
+// ---- pricing helpers ----
+
+function calculateLoanCharges(item = {}, startDate, endDate) {
+  const itemValue = Math.max(0, round2(Number(item.item_value) || 0));
+  const days = Math.max(1, durationDays(startDate, endDate) || 1);
+
+  const setDeposit = Math.max(0, round2(Number(item.deposit_amount) || 0));
+  const setPerDay = Math.max(0, round2(Number(item.per_day_charge) || 0));
+  const setInsurance = Math.max(0, round2(Number(item.insurance_amount) || 0));
+  const insuranceType = String(item.insurance_type || "per_loan");
+
+  const depositAmount = setDeposit > 0 ? setDeposit : round2(itemValue * DEPOSIT_RATE);
+  const rentalTotal = round2(setPerDay * days);
+
+  let insuranceAmount;
+  let insuranceBasis;
+  if (setInsurance > 0) {
+    if (insuranceType === "per_day") {
+      insuranceAmount = round2(setInsurance * days);
+      insuranceBasis = "per_day";
+    } else if (insuranceType === "per_week") {
+      const weeks = Math.max(1, Math.ceil(days / DAYS_PER_WEEK));
+      insuranceAmount = round2(setInsurance * weeks);
+      insuranceBasis = "per_week";
+    } else {
+      insuranceAmount = setInsurance;
+      insuranceBasis = "per_loan";
+    }
+  } else {
+    const weeks = Math.max(1, Math.ceil(days / DAYS_PER_WEEK));
+    insuranceAmount = round2(itemValue * INSURANCE_RATE * weeks);
+    insuranceBasis = "per_week";
+  }
+
+  const weeks = Math.max(1, Math.ceil(days / DAYS_PER_WEEK));
+  return {
+    item_value: itemValue,
+    duration_days: days,
+    weeks,
+    deposit_amount_set: setDeposit,
+    per_day_charge_set: setPerDay,
+    insurance_amount_set: setInsurance,
+    insurance_type: insuranceType,
+    insurance_basis: insuranceBasis,
+    deposit_amount: depositAmount,
+    per_day_charge: setPerDay,
+    rental_days: days,
+    rental_total: rentalTotal,
+    insurance_amount: insuranceAmount,
+    total_amount: round2(depositAmount + rentalTotal + insuranceAmount),
+  };
+}
+
+function presentCharges(loan) {
+  return {
+    item_value: Number(loan.item_value ?? 0),
+    deposit_amount: Number(loan.deposit_amount ?? 0),
+    insurance_amount: Number(loan.insurance_amount ?? 0),
+    per_day_charge: Number(loan.per_day_charge ?? 0),
+    rental_days: Number(loan.rental_days ?? 0),
+    rental_total: Number(loan.rental_total ?? 0),
+    deposit_paid: Boolean(loan.deposit_paid),
+    insurance_paid: Boolean(loan.insurance_paid),
+    rental_paid: Boolean(loan.rental_paid),
+    deposit_refunded: Boolean(loan.deposit_refunded),
+    deposit_paid_at: loan.deposit_paid_at ?? null,
+    insurance_paid_at: loan.insurance_paid_at ?? null,
+    rental_paid_at: loan.rental_paid_at ?? null,
+    deposit_refunded_at: loan.deposit_refunded_at ?? null,
+    deposit_method: loan.deposit_method ?? null,
+    insurance_method: loan.insurance_method ?? null,
+    rental_method: loan.rental_method ?? null,
+    deposit_reference: loan.deposit_reference ?? null,
+    insurance_reference: loan.insurance_reference ?? null,
+    rental_reference: loan.rental_reference ?? null,
+    refund_reference: loan.refund_reference ?? null,
+    amount_due: round2(
+      (loan.deposit_paid ? 0 : Number(loan.deposit_amount ?? 0)) +
+        (loan.insurance_paid ? 0 : Number(loan.insurance_amount ?? 0)) +
+        (loan.rental_paid ? 0 : Number(loan.rental_total ?? 0)),
+    ),
+  };
+}
+
+// ---- auth middleware ----
+
+async function issueSession(env, user) {
+  const accessSecret = env.JWT_ACCESS_SECRET || DEFAULT_ACCESS_SECRET;
+  const refreshSecret = env.JWT_REFRESH_SECRET || DEFAULT_REFRESH_SECRET;
+  const accessToken = await signJwt(
+    { id: user.id, email: user.email, role: user.role },
+    accessSecret,
+    ACCESS_TTL_SEC,
+  );
+  const refreshToken = await signJwt(
+    { id: user.id, jti: crypto.randomUUID() },
+    refreshSecret,
+    REFRESH_TTL_SEC,
+  );
+  const tokenHash = await sha256Hex(refreshToken);
+  const expiresAt = new Date(Date.now() + REFRESH_TTL_SEC * 1000).toISOString();
+  await env.DB.prepare(
+    "INSERT INTO refresh_tokens (user_id, token, expires_at, revoked) VALUES (?, ?, ?, 0)",
+  )
+    .bind(user.id, tokenHash, expiresAt)
+    .run();
+  return { accessToken, refreshToken };
+}
+
+async function requireAuth(request, env) {
+  const cookies = parseCookies(request);
+  const authHeader = request.headers.get("Authorization") || "";
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : null;
+  const token = cookies.accessToken || bearer;
+  if (!token) throw new HttpError("Not authenticated", 401);
+
+  const accessSecret = env.JWT_ACCESS_SECRET || DEFAULT_ACCESS_SECRET;
+  const verified = await verifyJwt(token, accessSecret);
+  if (!verified.ok) {
+    if (verified.expired) {
+      throw new HttpError("Access token expired", 401, "TOKEN_EXPIRED");
+    }
+    throw new HttpError("Invalid token", 401);
+  }
+
+  const user = await env.DB.prepare(
+    "SELECT id, full_name, email, role, avatar, created_at, updated_at FROM users WHERE id = ?",
+  )
+    .bind(verified.payload.id)
+    .first();
+  if (!user) throw new HttpError("Not authenticated", 401);
+  return user;
+}
+
+function requireAdmin(user) {
+  if (user.role !== "admin") throw new HttpError("Forbidden", 403);
+}
+
+// ---- shared SQL queries ----
+
+const ITEM_SELECT = `
+  i.id, i.title, i.description, i.image_url, i.category, i.condition,
+  i.owner_id, i.is_group_item, i.group_name, i.is_available,
+  i.created_at, i.updated_at,
+  COALESCE(i.item_value, 0) AS item_value,
+  COALESCE(i.deposit_amount, 0) AS deposit_amount,
+  COALESCE(i.per_day_charge, 0) AS per_day_charge,
+  COALESCE(i.insurance_amount, 0) AS insurance_amount,
+  i.insurance_type,
+  EXISTS (
+    SELECT 1 FROM loans l
+    WHERE l.item_id = i.id AND l.handed_over_at IS NOT NULL AND l.returned_at IS NULL
+  ) AS is_on_loan,
+  u.full_name AS owner_name, u.avatar AS owner_avatar
+`;
+
+async function findItemById(env, id) {
+  const row = await env.DB.prepare(
+    `SELECT ${ITEM_SELECT} FROM items i JOIN users u ON u.id = i.owner_id WHERE i.id = ?`,
+  )
+    .bind(id)
+    .first();
+  if (!row) return null;
+  const item = normalizeItem(row);
+  const activeLoan = await env.DB.prepare(
+    `SELECT l.id,
+            substr(l.start_date, 1, 10) AS start_date,
+            substr(l.end_date, 1, 10) AS end_date,
+            CASE WHEN l.status = 'overdue' OR l.end_date < date('now') THEN 'overdue' ELSE 'on_loan' END AS stage,
+            b.full_name AS borrower_name
+       FROM loans l
+       JOIN users b ON b.id = l.borrower_id
+      WHERE l.item_id = ? AND l.handed_over_at IS NOT NULL AND l.returned_at IS NULL
+      ORDER BY l.handed_over_at DESC
+      LIMIT 1`,
+  )
+    .bind(id)
+    .first();
+  item.active_loan = activeLoan ?? null;
+  return item;
+}
+
+const REQUEST_SELECT = `
+  br.id, br.item_id, br.requester_id,
+  substr(br.start_date, 1, 10) AS start_date,
+  substr(br.end_date, 1, 10) AS end_date,
+  br.status, br.message, br.created_at, br.updated_at,
+  i.title AS item_title, i.image_url AS item_image, i.owner_id,
+  COALESCE(i.item_value, 0) AS item_value,
+  COALESCE(i.deposit_amount, 0) AS deposit_amount,
+  COALESCE(i.per_day_charge, 0) AS per_day_charge,
+  COALESCE(i.insurance_amount, 0) AS insurance_amount,
+  i.insurance_type,
+  req.full_name AS requester_name, req.avatar AS requester_avatar,
+  own.full_name AS owner_name
+`;
+
+const REQUEST_FROM = `
+  FROM borrow_requests br
+  JOIN items i ON i.id = br.item_id
+  JOIN users req ON req.id = br.requester_id
+  JOIN users own ON own.id = i.owner_id
+`;
+
+async function findRequestById(env, id) {
+  const row = await env.DB.prepare(`SELECT ${REQUEST_SELECT} ${REQUEST_FROM} WHERE br.id = ?`)
+    .bind(id)
+    .first();
+  return normalizeRequest(row);
+}
+
+const LOAN_SELECT = `
+  l.id, l.request_id, l.item_id, l.borrower_id, l.owner_id,
+  substr(l.start_date, 1, 10) AS start_date,
+  substr(l.end_date, 1, 10) AS end_date,
+  l.status, l.handed_over_at, l.returned_at, l.created_at, l.updated_at,
+  COALESCE(l.deposit_amount, 0) AS deposit_amount,
+  COALESCE(l.insurance_amount, 0) AS insurance_amount,
+  COALESCE(l.per_day_charge, 0) AS per_day_charge,
+  COALESCE(l.rental_days, 0) AS rental_days,
+  COALESCE(l.rental_total, 0) AS rental_total,
+  l.rental_paid, l.rental_paid_at, l.rental_method, l.rental_reference,
+  l.deposit_paid, l.insurance_paid, l.deposit_refunded,
+  l.deposit_paid_at, l.insurance_paid_at, l.deposit_refunded_at,
+  l.deposit_method, l.insurance_method,
+  l.deposit_reference, l.insurance_reference, l.refund_reference,
+  COALESCE(i.item_value, 0) AS item_value,
+  CASE
+    WHEN l.returned_at IS NOT NULL THEN 'returned'
+    WHEN l.handed_over_at IS NULL THEN 'awaiting_handover'
+    WHEN l.status = 'overdue' THEN 'overdue'
+    ELSE 'on_loan'
+  END AS stage,
+  i.title AS item_title, i.image_url AS item_image,
+  b.full_name AS borrower_name, b.avatar AS borrower_avatar,
+  o.full_name AS owner_name, o.avatar AS owner_avatar
+`;
+
+const LOAN_FROM = `
+  FROM loans l
+  JOIN items i ON i.id = l.item_id
+  JOIN users b ON b.id = l.borrower_id
+  JOIN users o ON o.id = l.owner_id
+`;
+
+async function markOverdueLoans(env) {
+  await env.DB.prepare(
+    `UPDATE loans SET status = 'overdue', updated_at = datetime('now')
+      WHERE status = 'active' AND handed_over_at IS NOT NULL AND end_date < date('now')`,
+  ).run();
+}
+
+async function findLoanById(env, id) {
+  const row = await env.DB.prepare(
+    `SELECT ${LOAN_SELECT}, l.handover_code ${LOAN_FROM} WHERE l.id = ?`,
+  )
+    .bind(id)
+    .first();
+  return row || null;
+}
+
+const REVIEW_SELECT = `
+  r.id, r.loan_id, r.reviewer_id, r.reviewee_id, r.rating, r.comment, r.created_at,
+  rv.full_name AS reviewer_name, rv.avatar AS reviewer_avatar,
+  re.full_name AS reviewee_name,
+  i.title AS item_title
+`;
+
+const REVIEW_FROM = `
+  FROM reviews r
+  JOIN users rv ON rv.id = r.reviewer_id
+  JOIN users re ON re.id = r.reviewee_id
+  JOIN loans l ON l.id = r.loan_id
+  JOIN items i ON i.id = l.item_id
+`;
+
+async function findReviewById(env, id) {
+  return env.DB.prepare(`SELECT ${REVIEW_SELECT} ${REVIEW_FROM} WHERE r.id = ?`).bind(id).first();
+}
+
+function normalizePair(a, b) {
+  return a < b ? [a, b] : [b, a];
+}
+
+async function findConversationForViewer(env, convId, viewerId) {
+  return env.DB.prepare(
+    `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+            CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END AS participant_id,
+            peer.full_name AS participant_name,
+            peer.avatar AS participant_avatar,
+            COALESCE(i.id, li.id) AS item_id,
+            COALESCE(i.title, li.title) AS item_title,
+            (SELECT m.text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
+            (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ? AND m.is_read = 0) AS unread_count
+       FROM conversations c
+       JOIN users peer ON peer.id = CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END
+       LEFT JOIN loans l ON l.id = c.loan_id
+       LEFT JOIN items i ON i.id = c.item_id
+       LEFT JOIN items li ON li.id = l.item_id
+      WHERE c.id = ?`,
+  )
+    .bind(viewerId, viewerId, viewerId, convId)
+    .first();
+}
+
+async function getOrCreateConversation(env, { loanId = null, itemId = null, userId1, userId2 }) {
+  const [p1, p2] = normalizePair(userId1, userId2);
+  const existing = await env.DB.prepare(
+    `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+       FROM conversations
+      WHERE participant1_id = ? AND participant2_id = ? AND loan_id IS ? AND item_id IS ?`,
+  )
+    .bind(p1, p2, loanId, itemId)
+    .first();
+  if (existing) return existing;
+
+  const type = loanId ? "loan" : itemId ? "item" : "admin";
+  return env.DB.prepare(
+    `INSERT INTO conversations (loan_id, item_id, participant1_id, participant2_id, type)
+     VALUES (?, ?, ?, ?, ?)
+     RETURNING id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at`,
+  )
+    .bind(loanId, itemId, p1, p2, type)
+    .first();
+}
+
+// ---- main router ----
+
+export default {
+  async fetch(request, env) {
+    const cors = buildCors(request);
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const method = request.method;
+
+    try {
+      // ---- Health ----
+      if ((path === "/api/health" || path === "/health") && method === "GET") {
+        return jsonResponse({ ok: true, status: "ok", timestamp: new Date().toISOString() }, 200, cors);
+      }
+
+      // ---- Users / Auth ----
+      if ((path === "/api/users/register" || path === "/api/auth/register") && method === "POST") {
+        const body = await readBody(request);
+        const fullName = String(body.full_name || "").trim();
+        const email = String(body.email || "").trim().toLowerCase();
+        const password = String(body.password || "");
+
+        if (!fullName || fullName.length > 100) {
+          throw new HttpError("Full name is required (max 100 characters)", 400);
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw new HttpError("Please provide a valid email", 400);
+        }
+        if (password.length < 8) {
+          throw new HttpError("Password must be at least 8 characters", 400);
+        }
+        const existing = await env.DB.prepare("SELECT id FROM users WHERE LOWER(email) = ?").bind(email).first();
+        if (existing) throw new HttpError("Email already registered", 409);
+
+        const hash = await sha256Hex(password);
+        const user = await env.DB.prepare(
+          "INSERT INTO users (full_name, email, password, role) VALUES (?, ?, ?, 'user') RETURNING id, full_name, email, role, avatar, created_at, updated_at",
+        )
+          .bind(fullName, email, hash)
+          .first();
+
+        const { accessToken, refreshToken } = await issueSession(env, user);
+        return jsonResponse(
+          { success: true, user, data: user, access_token: accessToken, refresh_token: refreshToken },
+          201,
+          cors,
+          buildCookieHeaders(url, accessToken, refreshToken),
+        );
+      }
+
+      if (path === "/api/users/login" && method === "POST") {
+        const body = await readBody(request);
+        const email = String(body.email || "").trim().toLowerCase();
+        const password = String(body.password || "");
+        if (!email || !password) {
+          throw new HttpError("Email and password are required", 400);
+        }
+        const userRow = await env.DB.prepare("SELECT * FROM users WHERE LOWER(email) = ?").bind(email).first();
+        if (!userRow || (await sha256Hex(password)) !== userRow.password) {
+          throw new HttpError("Invalid email or password", 401);
+        }
+        const { password: _p, ...user } = userRow;
+        const { accessToken, refreshToken } = await issueSession(env, user);
+        return jsonResponse(
+          { success: true, user, data: user, access_token: accessToken, refresh_token: refreshToken },
+          200,
+          cors,
+          buildCookieHeaders(url, accessToken, refreshToken),
+        );
+      }
+
+      if (path === "/api/users/refresh" && method === "POST") {
+        const cookies = parseCookies(request);
+        const rawRefresh = cookies.refreshToken;
+        if (!rawRefresh) throw new HttpError("No refresh token", 401);
+
+        const refreshSecret = env.JWT_REFRESH_SECRET || DEFAULT_REFRESH_SECRET;
+        const verified = await verifyJwt(rawRefresh, refreshSecret);
+        if (!verified.ok) {
+          return jsonResponse(
+            { success: false, message: "Invalid or expired refresh token" },
+            401,
+            cors,
+            clearCookieHeaders(url),
+          );
+        }
+
+        const tokenHash = await sha256Hex(rawRefresh);
+        const row = await env.DB.prepare(
+          "SELECT id, user_id, revoked, expires_at FROM refresh_tokens WHERE token = ?",
+        )
+          .bind(tokenHash)
+          .first();
+
+        if (!row || row.revoked || row.expires_at <= new Date().toISOString()) {
+          await env.DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?")
+            .bind(verified.payload.id)
+            .run();
+          return jsonResponse(
+            { success: false, message: "Session invalid, please log in again" },
+            401,
+            cors,
+            clearCookieHeaders(url),
+          );
+        }
+
+        await env.DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE id = ?").bind(row.id).run();
+        const user = await env.DB.prepare(
+          "SELECT id, full_name, email, role, avatar, created_at, updated_at FROM users WHERE id = ?",
+        )
+          .bind(row.user_id)
+          .first();
+        if (!user) {
+          return jsonResponse(
+            { success: false, message: "User no longer exists" },
+            401,
+            cors,
+            clearCookieHeaders(url),
+          );
+        }
+
+        const { accessToken, refreshToken } = await issueSession(env, user);
+        return jsonResponse(
+          { success: true, user, data: user, access_token: accessToken, refresh_token: refreshToken },
+          200,
+          cors,
+          buildCookieHeaders(url, accessToken, refreshToken),
+        );
+      }
+
+      if (path === "/api/users/logout" && method === "POST") {
+        const cookies = parseCookies(request);
+        if (cookies.refreshToken) {
+          const tokenHash = await sha256Hex(cookies.refreshToken);
+          await env.DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE token = ?").bind(tokenHash).run();
+        }
+        return jsonResponse({ success: true, ok: true, message: "Logged out" }, 200, cors, clearCookieHeaders(url));
+      }
+
+      if (path === "/api/users/logout-all" && method === "POST") {
+        const user = await requireAuth(request, env);
+        await env.DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?").bind(user.id).run();
+        return jsonResponse(
+          { success: true, message: "Logged out from all devices" },
+          200,
+          cors,
+          clearCookieHeaders(url),
+        );
+      }
+
+      if (path === "/api/users/me" && method === "GET") {
+        const user = await requireAuth(request, env);
+        return jsonResponse({ success: true, user, data: user }, 200, cors);
+      }
+
+      if (path === "/api/users/me" && method === "PUT") {
+        const user = await requireAuth(request, env);
+        const body = await readBody(request);
+        const fullName = body.full_name !== undefined ? String(body.full_name).trim() : user.full_name;
+        if (!fullName || fullName.length > 100) throw new HttpError("Invalid full name", 400);
+        const avatar = body.avatar !== undefined ? clean(body.avatar) || null : user.avatar;
+        const updated = await env.DB.prepare(
+          `UPDATE users SET full_name = ?, avatar = ?, updated_at = datetime('now')
+            WHERE id = ?
+            RETURNING id, full_name, email, role, avatar, created_at, updated_at`,
+        )
+          .bind(fullName, avatar, user.id)
+          .first();
+        return jsonResponse({ success: true, user: updated }, 200, cors);
+      }
+
+      if (path === "/api/users/me/password" && method === "PUT") {
+        const user = await requireAuth(request, env);
+        const body = await readBody(request);
+        const currentPassword = String(body.currentPassword || "");
+        const newPassword = String(body.newPassword || "");
+        if (newPassword.length < 8) throw new HttpError("New password must be at least 8 characters", 400);
+        if (currentPassword === newPassword) {
+          throw new HttpError("New password must be different from the current one", 400);
+        }
+        const row = await env.DB.prepare("SELECT password FROM users WHERE id = ?").bind(user.id).first();
+        if (!row || (await sha256Hex(currentPassword)) !== row.password) {
+          throw new HttpError("Current password is incorrect", 401);
+        }
+        const nextHash = await sha256Hex(newPassword);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE users SET password = ?, updated_at = datetime('now') WHERE id = ?").bind(nextHash, user.id),
+          env.DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?").bind(user.id),
+        ]);
+        return jsonResponse(
+          { success: true, message: "Password updated. Please log in again." },
+          200,
+          cors,
+          clearCookieHeaders(url),
+        );
+      }
+
+      // ---- Admin routes ----
+      if (path.startsWith("/api/admin")) {
+        const actor = await requireAuth(request, env);
+        requireAdmin(actor);
+
+        if (path === "/api/admin/dashboard/stats" && method === "GET") {
+          const stats = await env.DB.prepare(
+            `SELECT
+              (SELECT COUNT(*) FROM users WHERE role = 'user') AS total_users,
+              (SELECT COUNT(*) FROM users WHERE role = 'admin') AS total_admins,
+              (SELECT COUNT(*) FROM items) AS total_items,
+              (SELECT COUNT(*) FROM items WHERE is_available = 1) AS available_items,
+              (SELECT COUNT(*) FROM borrow_requests) AS total_requests,
+              (SELECT COUNT(*) FROM borrow_requests WHERE status = 'pending') AS pending_requests,
+              (SELECT COUNT(*) FROM loans) AS total_loans,
+              (SELECT COUNT(*) FROM loans WHERE status IN ('active', 'overdue')) AS active_loans,
+              (SELECT COUNT(*) FROM loans WHERE returned_at IS NOT NULL) AS returned_loans,
+              (SELECT COUNT(*) FROM reviews) AS total_reviews,
+              (SELECT COUNT(*) FROM messages) AS total_messages,
+              (SELECT COUNT(*) FROM conversations c
+                 JOIN users p1 ON p1.id = c.participant1_id
+                 JOIN users p2 ON p2.id = c.participant2_id
+                WHERE p1.role = 'admin' OR p2.role = 'admin') AS support_chats,
+              (SELECT COUNT(*) FROM messages m
+                 JOIN conversations c ON c.id = m.conversation_id
+                 JOIN users p1 ON p1.id = c.participant1_id
+                 JOIN users p2 ON p2.id = c.participant2_id
+                WHERE m.is_read = 0
+                  AND (p1.role = 'admin' OR p2.role = 'admin')
+                  AND m.sender_id = CASE WHEN p1.role = 'admin' THEN c.participant2_id ELSE c.participant1_id END) AS support_unread`,
+          ).first();
+          return jsonResponse({ success: true, stats }, 200, cors);
+        }
+
+        if (path === "/api/admin/users" && method === "GET") {
+          const p = pageParams(url, 20);
+          const role = oneOf(url.searchParams.get("role"), ROLES, "Role");
+          const search = clean(url.searchParams.get("search"));
+          const where = ["1 = 1"];
+          const params = [];
+          if (search) {
+            where.push("(LOWER(u.full_name) LIKE LOWER(?) OR LOWER(u.email) LIKE LOWER(?))");
+            params.push(`%${search}%`, `%${search}%`);
+          }
+          if (role) {
+            where.push("u.role = ?");
+            params.push(role);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM users u WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT u.id, u.full_name, u.email, u.role, u.avatar, u.created_at, u.updated_at,
+                    (SELECT COUNT(*) FROM items i WHERE i.owner_id = u.id) AS items_count,
+                    (SELECT COUNT(*) FROM borrow_requests br WHERE br.requester_id = u.id) AS requests_count,
+                    (SELECT COUNT(*) FROM loans l WHERE l.borrower_id = u.id OR l.owner_id = u.id) AS loans_count
+               FROM users u
+              WHERE ${whereSql}
+              ORDER BY u.created_at DESC, u.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse({ success: true, ...paginated("users", results, countRow.total, p) }, 200, cors);
+        }
+
+        let m = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+        if (m && method === "GET") {
+          const userId = parseId(m[1], "user id");
+          const user = await env.DB.prepare(
+            `SELECT u.id, u.full_name, u.email, u.role, u.avatar, u.created_at, u.updated_at,
+                    (SELECT COUNT(*) FROM items i WHERE i.owner_id = u.id) AS items_count,
+                    (SELECT COUNT(*) FROM borrow_requests br WHERE br.requester_id = u.id) AS requests_count,
+                    (SELECT COUNT(*) FROM loans l WHERE l.borrower_id = u.id OR l.owner_id = u.id) AS loans_count
+               FROM users u WHERE u.id = ?`,
+          )
+            .bind(userId)
+            .first();
+          if (!user) throw new HttpError("User not found", 404);
+          return jsonResponse({ success: true, user }, 200, cors);
+        }
+
+        if (m && method === "DELETE") {
+          const userId = parseId(m[1], "user id");
+          if (userId === actor.id) throw new HttpError("You cannot delete your own account", 400);
+          const hasLoan = await env.DB.prepare(
+            "SELECT 1 FROM loans WHERE borrower_id = ? OR owner_id = ? LIMIT 1",
+          )
+            .bind(userId, userId)
+            .first();
+          if (hasLoan) {
+            throw new HttpError(
+              "Cannot delete a user with loan history (loans and reviews would be lost)",
+              409,
+            );
+          }
+          const existing = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first();
+          if (!existing) throw new HttpError("User not found", 404);
+
+          await env.DB.batch([
+            env.DB.prepare(
+              `DELETE FROM messages WHERE sender_id = ? OR conversation_id IN (
+                 SELECT id FROM conversations WHERE participant1_id = ? OR participant2_id = ?
+               )`,
+            ).bind(userId, userId, userId),
+            env.DB.prepare("DELETE FROM conversations WHERE participant1_id = ? OR participant2_id = ?").bind(
+              userId,
+              userId,
+            ),
+            env.DB.prepare(
+              `DELETE FROM borrow_requests WHERE requester_id = ? OR item_id IN (
+                 SELECT id FROM items WHERE owner_id = ?
+               )`,
+            ).bind(userId, userId),
+            env.DB.prepare("DELETE FROM reviews WHERE reviewer_id = ? OR reviewee_id = ?").bind(userId, userId),
+            env.DB.prepare("DELETE FROM items WHERE owner_id = ?").bind(userId),
+            env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(userId),
+            env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+          ]);
+          return jsonResponse({ success: true, message: "User deleted" }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/users\/([^/]+)\/role$/);
+        if (m && method === "PATCH") {
+          const userId = parseId(m[1], "user id");
+          const body = await readBody(request);
+          const role = String(body.role ?? "");
+          if (!ROLES.includes(role)) {
+            throw new HttpError(`Role must be one of: ${ROLES.join(", ")}`, 400);
+          }
+          if (userId === actor.id) throw new HttpError("You cannot change your own role", 400);
+          const user = await env.DB.prepare(
+            `UPDATE users SET role = ?, updated_at = datetime('now')
+              WHERE id = ?
+              RETURNING id, full_name, email, role, avatar, created_at, updated_at`,
+          )
+            .bind(role, userId)
+            .first();
+          if (!user) throw new HttpError("User not found", 404);
+          return jsonResponse({ success: true, user }, 200, cors);
+        }
+
+        if (path === "/api/admin/items" && method === "GET") {
+          const p = pageParams(url, 20);
+          const search = clean(url.searchParams.get("search"));
+          const category = clean(url.searchParams.get("category"));
+          const condition = clean(url.searchParams.get("condition"));
+          const available = toBoolParam(url.searchParams.get("available"));
+          const ownerIdRaw = url.searchParams.get("owner_id");
+          const ownerId = ownerIdRaw ? parseId(ownerIdRaw, "owner id") : undefined;
+
+          const where = ["1 = 1"];
+          const params = [];
+          if (search) {
+            where.push("(LOWER(i.title) LIKE LOWER(?) OR LOWER(COALESCE(i.description, '')) LIKE LOWER(?))");
+            params.push(`%${search}%`, `%${search}%`);
+          }
+          if (category) {
+            where.push("LOWER(COALESCE(i.category, '')) = LOWER(?)");
+            params.push(category);
+          }
+          if (condition) {
+            where.push("LOWER(COALESCE(i.condition, '')) = LOWER(?)");
+            params.push(condition);
+          }
+          if (available !== undefined) {
+            where.push("i.is_available = ?");
+            params.push(available ? 1 : 0);
+          }
+          if (ownerId !== undefined) {
+            where.push("i.owner_id = ?");
+            params.push(ownerId);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM items i WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${ITEM_SELECT} FROM items i JOIN users u ON u.id = i.owner_id
+              WHERE ${whereSql}
+              ORDER BY i.created_at DESC, i.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("items", results.map(normalizeItem), countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/admin\/items\/([^/]+)$/);
+        if (m && method === "DELETE") {
+          const itemId = parseId(m[1], "item id");
+          const item = await env.DB.prepare("SELECT id FROM items WHERE id = ?").bind(itemId).first();
+          if (!item) throw new HttpError("Item not found", 404);
+          const hasLoan = await env.DB.prepare("SELECT 1 FROM loans WHERE item_id = ? LIMIT 1").bind(itemId).first();
+          if (hasLoan) {
+            throw new HttpError(
+              "Cannot delete an item with loan history (loans and reviews would be lost)",
+              409,
+            );
+          }
+          await env.DB.batch([
+            env.DB.prepare("UPDATE conversations SET item_id = NULL WHERE item_id = ?").bind(itemId),
+            env.DB.prepare("DELETE FROM borrow_requests WHERE item_id = ?").bind(itemId),
+            env.DB.prepare("DELETE FROM items WHERE id = ?").bind(itemId),
+          ]);
+          return jsonResponse({ success: true, message: "Item deleted" }, 200, cors);
+        }
+
+        if (path === "/api/admin/requests" && method === "GET") {
+          const p = pageParams(url, 20);
+          const status = oneOf(url.searchParams.get("status"), REQUEST_STATUSES, "Status");
+          const search = clean(url.searchParams.get("search"));
+          const where = ["1 = 1"];
+          const params = [];
+          if (status) {
+            where.push("br.status = ?");
+            params.push(status);
+          }
+          if (search) {
+            where.push(
+              "(LOWER(i.title) LIKE LOWER(?) OR LOWER(req.full_name) LIKE LOWER(?) OR LOWER(own.full_name) LIKE LOWER(?))",
+            );
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${REQUEST_FROM} WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${REQUEST_SELECT} ${REQUEST_FROM}
+              WHERE ${whereSql}
+              ORDER BY br.created_at DESC, br.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("requests", results.map(normalizeRequest), countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/admin\/requests\/([^/]+)\/approve$/);
+        if (m && method === "PATCH") {
+          const requestId = parseId(m[1], "request id");
+          const reqRow = await findRequestById(env, requestId);
+          if (!reqRow) throw new HttpError("Request not found", 404);
+          if (reqRow.status !== "pending") throw new HttpError(`This request is already ${reqRow.status}`, 409);
+          const item = await env.DB.prepare("SELECT id, is_available FROM items WHERE id = ?")
+            .bind(reqRow.item_id)
+            .first();
+          if (!item || !item.is_available) throw new HttpError("This item is no longer available", 409);
+          const overlap = await env.DB.prepare(
+            `SELECT 1 FROM borrow_requests
+              WHERE item_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ? AND id <> ?
+              LIMIT 1`,
+          )
+            .bind(reqRow.item_id, reqRow.end_date, reqRow.start_date, reqRow.id)
+            .first();
+          if (overlap) throw new HttpError("Another approved request already covers these dates", 409);
+
+          const res = await env.DB.prepare(
+            "UPDATE borrow_requests SET status = 'approved', updated_at = datetime('now') WHERE id = ? AND status = 'pending'",
+          )
+            .bind(reqRow.id)
+            .run();
+          if (!res.meta?.changes) throw new HttpError("This request was just changed, please refresh", 409);
+          const updated = await findRequestById(env, reqRow.id);
+          return jsonResponse({ success: true, request: updated }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/requests\/([^/]+)\/reject$/);
+        if (m && method === "PATCH") {
+          const requestId = parseId(m[1], "request id");
+          const reqRow = await findRequestById(env, requestId);
+          if (!reqRow) throw new HttpError("Request not found", 404);
+          if (reqRow.status !== "pending") throw new HttpError(`This request is already ${reqRow.status}`, 409);
+          const res = await env.DB.prepare(
+            "UPDATE borrow_requests SET status = 'rejected', updated_at = datetime('now') WHERE id = ? AND status = 'pending'",
+          )
+            .bind(reqRow.id)
+            .run();
+          if (!res.meta?.changes) throw new HttpError("This request was just changed, please refresh", 409);
+          const updated = await findRequestById(env, reqRow.id);
+          return jsonResponse({ success: true, request: updated }, 200, cors);
+        }
+
+        if (path === "/api/admin/loans" && method === "GET") {
+          await markOverdueLoans(env);
+          const p = pageParams(url, 20);
+          const status = oneOf(url.searchParams.get("status"), LOAN_STATUSES, "Status");
+          const stage = oneOf(url.searchParams.get("stage"), LOAN_STAGES, "Stage");
+          const search = clean(url.searchParams.get("search"));
+          const STAGE_WHERE = {
+            awaiting_handover: "l.handed_over_at IS NULL AND l.returned_at IS NULL",
+            on_loan: "l.handed_over_at IS NOT NULL AND l.returned_at IS NULL AND l.status <> 'overdue'",
+            overdue: "l.status = 'overdue' AND l.returned_at IS NULL",
+            returned: "l.returned_at IS NOT NULL",
+          };
+          const where = ["1 = 1"];
+          const params = [];
+          if (status) {
+            where.push("l.status = ?");
+            params.push(status);
+          }
+          if (stage) {
+            where.push(`(${STAGE_WHERE[stage]})`);
+          }
+          if (search) {
+            where.push(
+              "(LOWER(i.title) LIKE LOWER(?) OR LOWER(b.full_name) LIKE LOWER(?) OR LOWER(o.full_name) LIKE LOWER(?))",
+            );
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${LOAN_FROM} WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${LOAN_SELECT} ${LOAN_FROM}
+              WHERE ${whereSql}
+              ORDER BY l.created_at DESC, l.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("loans", results.map(normalizeLoan), countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        if (path === "/api/admin/reviews" && method === "GET") {
+          const p = pageParams(url, 20);
+          const ratingRaw = url.searchParams.get("rating");
+          const rating = ratingRaw ? Number(ratingRaw) : undefined;
+          if (rating !== undefined && (!Number.isInteger(rating) || rating < 1 || rating > 5)) {
+            throw new HttpError("Rating must be a whole number from 1 to 5", 400);
+          }
+          const search = clean(url.searchParams.get("search"));
+          const where = ["1 = 1"];
+          const params = [];
+          if (rating !== undefined) {
+            where.push("r.rating = ?");
+            params.push(rating);
+          }
+          if (search) {
+            where.push(
+              "(LOWER(rv.full_name) LIKE LOWER(?) OR LOWER(re.full_name) LIKE LOWER(?) OR LOWER(i.title) LIKE LOWER(?) OR LOWER(COALESCE(r.comment, '')) LIKE LOWER(?))",
+            );
+            params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${REVIEW_FROM} WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${REVIEW_SELECT} ${REVIEW_FROM}
+              WHERE ${whereSql}
+              ORDER BY r.created_at DESC, r.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse({ success: true, ...paginated("reviews", results, countRow.total, p) }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/reviews\/([^/]+)$/);
+        if (m && method === "GET") {
+          const reviewId = parseId(m[1], "review id");
+          const review = await findReviewById(env, reviewId);
+          if (!review) throw new HttpError("Review not found", 404);
+          return jsonResponse({ success: true, review }, 200, cors);
+        }
+        if (m && method === "DELETE") {
+          const reviewId = parseId(m[1], "review id");
+          const res = await env.DB.prepare("DELETE FROM reviews WHERE id = ?").bind(reviewId).run();
+          if (!res.meta?.changes) throw new HttpError("Review not found", 404);
+          return jsonResponse({ success: true, message: "Review deleted" }, 200, cors);
+        }
+
+        if (path === "/api/admin/support-chats" && method === "GET") {
+          const p = pageParams(url, 20);
+          const countRow = await env.DB.prepare(
+            `SELECT COUNT(*) AS total
+               FROM conversations c
+               JOIN users p1 ON p1.id = c.participant1_id
+               JOIN users p2 ON p2.id = c.participant2_id
+              WHERE p1.role = 'admin' OR p2.role = 'admin'`,
+          ).first();
+          const { results } = await env.DB.prepare(
+            `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+                    nu.id AS participant_id,
+                    nu.full_name AS participant_name,
+                    nu.avatar AS participant_avatar,
+                    (SELECT m.text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
+                    (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
+                    (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id = nu.id AND m.is_read = 0) AS unread_count
+               FROM conversations c
+               JOIN users p1 ON p1.id = c.participant1_id
+               JOIN users p2 ON p2.id = c.participant2_id
+               JOIN users nu ON nu.id = CASE WHEN p1.role = 'admin' THEN c.participant2_id ELSE c.participant1_id END
+              WHERE p1.role = 'admin' OR p2.role = 'admin'
+              ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("conversations", results, countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/admin\/support-chats\/([^/]+)\/messages$/);
+        if (m) {
+          const convId = parseId(m[1], "conversation id");
+          const isSupport = await env.DB.prepare(
+            `SELECT 1 FROM conversations c
+               JOIN users p1 ON p1.id = c.participant1_id
+               JOIN users p2 ON p2.id = c.participant2_id
+              WHERE c.id = ? AND (p1.role = 'admin' OR p2.role = 'admin')`,
+          )
+            .bind(convId)
+            .first();
+          if (!isSupport) throw new HttpError("Support chat not found", 404);
+
+          if (method === "GET") {
+            const p = pageParams(url, 50);
+            const countRow = await env.DB.prepare(
+              "SELECT COUNT(*) AS total FROM messages WHERE conversation_id = ?",
+            )
+              .bind(convId)
+              .first();
+            const { results } = await env.DB.prepare(
+              `SELECT m.id, m.conversation_id, m.sender_id, m.text, m.is_read, m.created_at,
+                      u.full_name AS sender_name, u.avatar AS sender_avatar
+                 FROM messages m
+                 JOIN users u ON u.id = m.sender_id
+                WHERE m.conversation_id = ?
+                ORDER BY m.created_at ASC, m.id ASC
+                LIMIT ? OFFSET ?`,
+            )
+              .bind(convId, p.limit, p.offset)
+              .all();
+            await env.DB.prepare(
+              "UPDATE messages SET is_read = 1 WHERE conversation_id = ? AND sender_id <> ? AND is_read = 0",
+            )
+              .bind(convId, actor.id)
+              .run();
+            return jsonResponse(
+              { success: true, ...paginated("messages", results.map(normalizeMessage), countRow.total, p) },
+              200,
+              cors,
+            );
+          }
+
+          if (method === "POST") {
+            const body = await readBody(request);
+            const text = String(body.text ?? "").trim();
+            if (!text) throw new HttpError("Message cannot be empty", 400);
+            if (text.length > MAX_MESSAGE_TEXT) {
+              throw new HttpError(`Message cannot exceed ${MAX_MESSAGE_TEXT} characters`, 400);
+            }
+            const inserted = await env.DB.prepare(
+              "INSERT INTO messages (conversation_id, sender_id, text) VALUES (?, ?, ?) RETURNING id",
+            )
+              .bind(convId, actor.id, text)
+              .first();
+            await env.DB.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?")
+              .bind(convId)
+              .run();
+            const message = await env.DB.prepare(
+              `SELECT m.id, m.conversation_id, m.sender_id, m.text, m.is_read, m.created_at,
+                      u.full_name AS sender_name, u.avatar AS sender_avatar
+                 FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?`,
+            )
+              .bind(inserted.id)
+              .first();
+            return jsonResponse({ success: true, message: normalizeMessage(message) }, 201, cors);
+          }
+        }
+      }
+
+      // ---- Items routes ----
+      if (path.startsWith("/api/items")) {
+        const user = await requireAuth(request, env);
+
+        if ((path === "/api/items" || path === "/api/items/my") && method === "GET") {
+          const p = pageParams(url, 10);
+          const search = clean(url.searchParams.get("search"));
+          const category = clean(url.searchParams.get("category"));
+          const condition = clean(url.searchParams.get("condition"));
+          const available = toBoolParam(url.searchParams.get("available"));
+          const ownerId =
+            path === "/api/items/my"
+              ? user.id
+              : url.searchParams.get("owner_id")
+                ? parseId(url.searchParams.get("owner_id"), "owner id")
+                : undefined;
+
+          const where = ["1 = 1"];
+          const params = [];
+          if (search) {
+            where.push("(LOWER(i.title) LIKE LOWER(?) OR LOWER(COALESCE(i.description, '')) LIKE LOWER(?))");
+            params.push(`%${search}%`, `%${search}%`);
+          }
+          if (category) {
+            where.push("LOWER(COALESCE(i.category, '')) = LOWER(?)");
+            params.push(category);
+          }
+          if (condition) {
+            where.push("LOWER(COALESCE(i.condition, '')) = LOWER(?)");
+            params.push(condition);
+          }
+          if (available !== undefined) {
+            where.push("i.is_available = ?");
+            params.push(available ? 1 : 0);
+          }
+          if (ownerId !== undefined) {
+            where.push("i.owner_id = ?");
+            params.push(ownerId);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM items i WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${ITEM_SELECT} FROM items i JOIN users u ON u.id = i.owner_id
+              WHERE ${whereSql}
+              ORDER BY i.created_at DESC, i.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("items", results.map(normalizeItem), countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        if (path === "/api/items" && method === "POST") {
+          const body = await readBody(request);
+          const title = clean(body.title);
+          if (!title || title.length > 150) throw new HttpError("Title is required (max 150 characters)", 400);
+          const description = clean(body.description) || null;
+          const category = clean(body.category) || null;
+          if (category && category.length > 50) throw new HttpError("Category max 50 characters", 400);
+          const condition = clean(body.condition) || "good";
+          if (!CONDITIONS.includes(condition.toLowerCase())) {
+            throw new HttpError(`Condition must be one of: ${CONDITIONS.join(", ")}`, 400);
+          }
+          const isGroupItem = toBoolParam(body.is_group_item) ?? false;
+          const groupName = isGroupItem ? clean(body.group_name) || null : null;
+          if (isGroupItem && !groupName) throw new HttpError("Group name is required for group items", 400);
+          const itemValue = Math.max(0, round2(Number(body.item_value) || 0));
+          const depositAmount = Math.max(0, round2(Number(body.deposit_amount) || 0));
+          const perDayCharge = Math.max(0, round2(Number(body.per_day_charge) || 0));
+          const insuranceAmount = Math.max(0, round2(Number(body.insurance_amount) || 0));
+          const insuranceType = String(body.insurance_type || "per_loan").trim().toLowerCase();
+          if (!INSURANCE_TYPES.includes(insuranceType)) {
+            throw new HttpError(`Insurance type must be one of: ${INSURANCE_TYPES.join(", ")}`, 400);
+          }
+          const imageUrl = clean(body.image_url) || null;
+
+          const inserted = await env.DB.prepare(
+            `INSERT INTO items
+               (title, description, image_url, category, condition, owner_id, is_group_item, group_name,
+                item_value, deposit_amount, per_day_charge, insurance_amount, insurance_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             RETURNING id`,
+          )
+            .bind(
+              title,
+              description,
+              imageUrl,
+              category,
+              condition.toLowerCase(),
+              user.id,
+              isGroupItem ? 1 : 0,
+              groupName,
+              itemValue,
+              depositAmount,
+              perDayCharge,
+              insuranceAmount,
+              insuranceType,
+            )
+            .first();
+          const item = await findItemById(env, inserted.id);
+          return jsonResponse({ success: true, item }, 201, cors);
+        }
+
+        const m = path.match(/^\/api\/items\/([^/]+)$/);
+        if (m) {
+          const itemId = parseId(m[1], "item id");
+          const existing = await findItemById(env, itemId);
+          if (!existing) throw new HttpError("Item not found", 404);
+
+          if (method === "GET") {
+            return jsonResponse({ success: true, item: existing }, 200, cors);
+          }
+
+          if (existing.owner_id !== user.id && user.role !== "admin") {
+            throw new HttpError("You can only modify your own items", 403);
+          }
+
+          if (method === "PUT") {
+            const body = await readBody(request);
+            const activeLoan = await env.DB.prepare(
+              "SELECT 1 FROM loans WHERE item_id = ? AND status IN ('active', 'overdue') LIMIT 1",
+            )
+              .bind(itemId)
+              .first();
+            if (toBoolParam(body.is_available) === true && activeLoan) {
+              throw new HttpError(
+                "This item is on loan; it becomes available when the return is confirmed",
+                409,
+              );
+            }
+            const title = body.title !== undefined ? clean(body.title) : existing.title;
+            if (!title || title.length > 150) throw new HttpError("Title is required (max 150 characters)", 400);
+            const description = body.description !== undefined ? clean(body.description) || null : existing.description;
+            const category = body.category !== undefined ? clean(body.category) || null : existing.category;
+            const condition =
+              body.condition !== undefined ? String(body.condition).trim().toLowerCase() : existing.condition;
+            const isGroupItem =
+              body.is_group_item !== undefined ? toBoolParam(body.is_group_item) : existing.is_group_item;
+            const groupName = isGroupItem
+              ? body.group_name !== undefined
+                ? clean(body.group_name) || null
+                : existing.group_name
+              : null;
+            if (isGroupItem && !groupName) throw new HttpError("Group name is required for group items", 400);
+            const isAvailable =
+              body.is_available !== undefined ? toBoolParam(body.is_available) : existing.is_available;
+            const itemValue =
+              body.item_value !== undefined ? Math.max(0, round2(Number(body.item_value) || 0)) : existing.item_value;
+            const depositAmount =
+              body.deposit_amount !== undefined
+                ? Math.max(0, round2(Number(body.deposit_amount) || 0))
+                : existing.deposit_amount;
+            const perDayCharge =
+              body.per_day_charge !== undefined
+                ? Math.max(0, round2(Number(body.per_day_charge) || 0))
+                : existing.per_day_charge;
+            const insuranceAmount =
+              body.insurance_amount !== undefined
+                ? Math.max(0, round2(Number(body.insurance_amount) || 0))
+                : existing.insurance_amount;
+            const insuranceType =
+              body.insurance_type !== undefined
+                ? String(body.insurance_type).trim().toLowerCase()
+                : existing.insurance_type;
+            if (!INSURANCE_TYPES.includes(insuranceType)) {
+              throw new HttpError(`Insurance type must be one of: ${INSURANCE_TYPES.join(", ")}`, 400);
+            }
+            const imageUrl = body.image_url !== undefined ? clean(body.image_url) || null : existing.image_url;
+
+            await env.DB.prepare(
+              `UPDATE items SET title = ?, description = ?, image_url = ?, category = ?, condition = ?,
+                                is_group_item = ?, group_name = ?, is_available = ?,
+                                item_value = ?, deposit_amount = ?, per_day_charge = ?,
+                                insurance_amount = ?, insurance_type = ?, updated_at = datetime('now')
+                WHERE id = ?`,
+            )
+              .bind(
+                title,
+                description,
+                imageUrl,
+                category,
+                condition,
+                isGroupItem ? 1 : 0,
+                groupName,
+                isAvailable ? 1 : 0,
+                itemValue,
+                depositAmount,
+                perDayCharge,
+                insuranceAmount,
+                insuranceType,
+                itemId,
+              )
+              .run();
+            const item = await findItemById(env, itemId);
+            return jsonResponse({ success: true, item }, 200, cors);
+          }
+
+          if (method === "DELETE") {
+            const activeLoan = await env.DB.prepare(
+              "SELECT 1 FROM loans WHERE item_id = ? AND status IN ('active', 'overdue') LIMIT 1",
+            )
+              .bind(itemId)
+              .first();
+            if (activeLoan) throw new HttpError("Cannot delete an item that is currently on loan", 409);
+            await env.DB.batch([
+              env.DB.prepare("UPDATE conversations SET item_id = NULL WHERE item_id = ?").bind(itemId),
+              env.DB.prepare("DELETE FROM borrow_requests WHERE item_id = ?").bind(itemId),
+              env.DB.prepare("DELETE FROM items WHERE id = ?").bind(itemId),
+            ]);
+            return jsonResponse({ success: true, message: "Item deleted" }, 200, cors);
+          }
+        }
+      }
+
+      // ---- Borrow Requests routes ----
+      if (path.startsWith("/api/requests")) {
+        const user = await requireAuth(request, env);
+
+        if (path === "/api/requests" && method === "POST") {
+          const body = await readBody(request);
+          const itemId = parseId(body.item_id, "item id");
+          const start = String(body.start_date || "").trim();
+          const end = String(body.end_date || "").trim();
+          const message = body.message ? String(body.message).trim() : null;
+
+          if (!isValidDate(start) || !isValidDate(end)) {
+            throw new HttpError("Date must be valid and in YYYY-MM-DD format", 400);
+          }
+          if (start < todayString()) throw new HttpError("Start Date cannot be in Past", 400);
+          if (end < start) throw new HttpError("End date cannot be before start date", 400);
+          if (daysBetween(start, end) + 1 > MAX_DAYS) {
+            throw new HttpError(`You can borrow an item for at most ${MAX_DAYS} days`, 400);
+          }
+          if (message && message.length > 500) {
+            throw new HttpError("Message can be at most 500 characters", 400);
+          }
+
+          const item = await env.DB.prepare("SELECT * FROM items WHERE id = ?").bind(itemId).first();
+          if (!item) throw new HttpError("Item not found", 404);
+          if (item.owner_id === user.id) throw new HttpError("You cannot request your own item", 400);
+          if (!item.is_available) throw new HttpError("This item is not available right now", 409);
+
+          const dup = await env.DB.prepare(
+            "SELECT 1 FROM borrow_requests WHERE item_id = ? AND requester_id = ? AND status = 'pending' LIMIT 1",
+          )
+            .bind(itemId, user.id)
+            .first();
+          if (dup) throw new HttpError("You already have a pending request for this item", 409);
+
+          const overlap = await env.DB.prepare(
+            `SELECT 1 FROM borrow_requests
+              WHERE item_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ? LIMIT 1`,
+          )
+            .bind(itemId, end, start)
+            .first();
+          if (overlap) throw new HttpError("The item is already booked for those dates", 409);
+
+          const inserted = await env.DB.prepare(
+            `INSERT INTO borrow_requests (item_id, requester_id, start_date, end_date, message)
+             VALUES (?, ?, ?, ?, ?) RETURNING id`,
+          )
+            .bind(itemId, user.id, start, end, message)
+            .first();
+          const created = await findRequestById(env, inserted.id);
+          return jsonResponse(
+            { success: true, request: created, charges: calculateLoanCharges(item, start, end) },
+            201,
+            cors,
+          );
+        }
+
+        if ((path === "/api/requests/my" || path === "/api/requests/incoming") && method === "GET") {
+          const p = pageParams(url, 10);
+          const status = oneOf(url.searchParams.get("status")?.toLowerCase(), REQUEST_STATUSES, "Status");
+          const where = [path === "/api/requests/my" ? "br.requester_id = ?" : "i.owner_id = ?"];
+          const params = [user.id];
+          if (status) {
+            where.push("br.status = ?");
+            params.push(status);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${REQUEST_FROM} WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${REQUEST_SELECT} ${REQUEST_FROM}
+              WHERE ${whereSql}
+              ORDER BY br.created_at DESC, br.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("requests", results.map(normalizeRequest), countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        let m = path.match(/^\/api\/requests\/([^/]+)\/charges$/);
+        if (m && method === "GET") {
+          const requestId = parseId(m[1], "request id");
+          const reqRow = await findRequestById(env, requestId);
+          if (!reqRow) throw new HttpError("Request not found", 404);
+          const involved = reqRow.requester_id === user.id || reqRow.owner_id === user.id;
+          if (!involved && user.role !== "admin") {
+            throw new HttpError("You are not allowed to view this request", 403);
+          }
+          const charges = calculateLoanCharges(reqRow, reqRow.start_date, reqRow.end_date);
+          return jsonResponse(
+            {
+              success: true,
+              charges: {
+                request_id: reqRow.id,
+                item_id: reqRow.item_id,
+                ...charges,
+                ...presentCharges({
+                  ...charges,
+                  deposit_paid: false,
+                  insurance_paid: false,
+                  rental_paid: false,
+                  deposit_refunded: false,
+                }),
+              },
+            },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/requests\/([^/]+)\/(approve|reject|cancel)$/);
+        if (m && method === "PATCH") {
+          const requestId = parseId(m[1], "request id");
+          const action = m[2];
+          const reqRow = await findRequestById(env, requestId);
+          if (!reqRow) throw new HttpError("Request not found", 404);
+
+          if (action === "cancel") {
+            if (reqRow.requester_id !== user.id) {
+              throw new HttpError("Only the requester can cancel this request", 403);
+            }
+          } else {
+            if (reqRow.owner_id !== user.id) {
+              throw new HttpError(`Only the item owner can ${action} this request`, 403);
+            }
+          }
+          if (reqRow.status !== "pending") {
+            throw new HttpError(`This request is already ${reqRow.status}`, 409);
+          }
+
+          if (action === "approve") {
+            const item = await env.DB.prepare("SELECT id, is_available FROM items WHERE id = ?")
+              .bind(reqRow.item_id)
+              .first();
+            if (!item || !item.is_available) throw new HttpError("This item is no longer available", 409);
+            const overlap = await env.DB.prepare(
+              `SELECT 1 FROM borrow_requests
+                WHERE item_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ? AND id <> ? LIMIT 1`,
+            )
+              .bind(reqRow.item_id, reqRow.end_date, reqRow.start_date, reqRow.id)
+              .first();
+            if (overlap) throw new HttpError("Another approved request already covers these dates", 409);
+          }
+
+          const toStatus = action === "approve" ? "approved" : action === "reject" ? "rejected" : "cancelled";
+          const res = await env.DB.prepare(
+            "UPDATE borrow_requests SET status = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending'",
+          )
+            .bind(toStatus, reqRow.id)
+            .run();
+          if (!res.meta?.changes) throw new HttpError("This request was just changed, please refresh", 409);
+          const updated = await findRequestById(env, reqRow.id);
+          if (action === "approve") {
+            updated.charges = calculateLoanCharges(updated, updated.start_date, updated.end_date);
+          }
+          return jsonResponse({ success: true, request: updated }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/requests\/([^/]+)$/);
+        if (m && method === "GET") {
+          const requestId = parseId(m[1], "request id");
+          const reqRow = await findRequestById(env, requestId);
+          if (!reqRow) throw new HttpError("Request not found", 404);
+          const involved = reqRow.requester_id === user.id || reqRow.owner_id === user.id;
+          if (!involved && user.role !== "admin") {
+            throw new HttpError("You are not allowed to view this request", 403);
+          }
+          return jsonResponse({ success: true, request: reqRow }, 200, cors);
+        }
+      }
+
+      // ---- Loans routes ----
+      if (path.startsWith("/api/loans")) {
+        const user = await requireAuth(request, env);
+
+        if (path === "/api/loans" && method === "POST") {
+          const body = await readBody(request);
+          const requestId = parseId(body.request_id, "request id");
+          const reqRow = await findRequestById(env, requestId);
+          if (!reqRow) throw new HttpError("Request not found", 404);
+          if (reqRow.owner_id !== user.id) throw new HttpError("Only the item owner can start a loan", 403);
+          if (reqRow.status !== "approved") {
+            throw new HttpError(`Only approved requests can become loans (this one is ${reqRow.status})`, 409);
+          }
+          const dup = await env.DB.prepare("SELECT id FROM loans WHERE request_id = ?").bind(requestId).first();
+          if (dup) throw new HttpError("A loan already exists for this request", 409);
+
+          const charges = calculateLoanCharges(reqRow, reqRow.start_date, reqRow.end_date);
+          const inserted = await env.DB.prepare(
+            `INSERT INTO loans (request_id, item_id, borrower_id, owner_id, start_date, end_date, handover_code,
+                                deposit_amount, insurance_amount, per_day_charge, rental_days, rental_total)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             RETURNING id`,
+          )
+            .bind(
+              reqRow.id,
+              reqRow.item_id,
+              reqRow.requester_id,
+              reqRow.owner_id,
+              reqRow.start_date,
+              reqRow.end_date,
+              generateHandoverCode(),
+              charges.deposit_amount,
+              charges.insurance_amount,
+              charges.per_day_charge,
+              charges.rental_days,
+              charges.rental_total,
+            )
+            .first();
+          const loan = await findLoanById(env, inserted.id);
+          const presented = presentLoan(loan, user);
+          presented.charges = presentCharges(loan);
+          return jsonResponse({ success: true, loan: presented }, 201, cors);
+        }
+
+        if ((path === "/api/loans/borrowing" || path === "/api/loans/lending") && method === "GET") {
+          await markOverdueLoans(env);
+          const p = pageParams(url, 10);
+          const status = oneOf(url.searchParams.get("status")?.toLowerCase(), LOAN_STATUSES, "Status");
+          const where = [path === "/api/loans/borrowing" ? "l.borrower_id = ?" : "l.owner_id = ?"];
+          const params = [user.id];
+          if (status) {
+            where.push("l.status = ?");
+            params.push(status);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${LOAN_FROM} WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${LOAN_SELECT} ${LOAN_FROM}
+              WHERE ${whereSql}
+              ORDER BY l.created_at DESC, l.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("loans", results.map(normalizeLoan), countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        let m = path.match(/^\/api\/loans\/([^/]+)\/charges$/);
+        if (m && method === "GET") {
+          await markOverdueLoans(env);
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id && user.role !== "admin") {
+            throw new HttpError("You are not allowed to view this loan", 403);
+          }
+          return jsonResponse(
+            { success: true, charges: { loan_id: loan.id, stage: loan.stage, ...presentCharges(loan) } },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/loans\/([^/]+)\/(deposit|insurance|rental|refund-deposit)$/);
+        if (m && method === "POST") {
+          await markOverdueLoans(env);
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          const kind = m[2];
+          const body = await readBody(request);
+
+          if (kind === "refund-deposit") {
+            if (loan.owner_id !== user.id && user.role !== "admin") {
+              throw new HttpError("Only the item owner can refund the deposit", 403);
+            }
+            if (!loan.deposit_paid) throw new HttpError("No deposit was paid for this loan", 409);
+            if (loan.deposit_refunded) throw new HttpError("The deposit for this loan was already refunded", 409);
+            if (user.role !== "admin" && loan.stage !== "returned") {
+              throw new HttpError("Confirm the return before refunding the deposit", 409);
+            }
+            const ref = body.payment_reference
+              ? String(body.payment_reference).trim().slice(0, 120)
+              : `BCREF-${Date.now().toString(36).toUpperCase()}-${randomHex4()}`;
+            const res = await env.DB.prepare(
+              `UPDATE loans SET deposit_refunded = 1, deposit_refunded_at = datetime('now'),
+                                refund_reference = ?, updated_at = datetime('now')
+                WHERE id = ? AND deposit_paid = 1 AND deposit_refunded = 0`,
+            )
+              .bind(ref, loan.id)
+              .run();
+            if (!res.meta?.changes) throw new HttpError("The deposit was just refunded, please refresh", 409);
+            const updated = await findLoanById(env, loan.id);
+            return jsonResponse(
+              {
+                success: true,
+                loan: {
+                  ...presentLoan(updated, user),
+                  charges: presentCharges(updated),
+                  payment: { kind: "refund", amount: Number(loan.deposit_amount), reference: ref },
+                },
+              },
+              201,
+              cors,
+            );
+          }
+
+          if (loan.borrower_id !== user.id) {
+            throw new HttpError(`Only the borrower can pay the ${kind}`, 403);
+          }
+          const payMethod = String(body.method || "").trim().toLowerCase();
+          if (!PAYMENT_METHODS.includes(payMethod)) {
+            throw new HttpError(`Payment method must be one of: ${PAYMENT_METHODS.join(", ")}`, 400);
+          }
+          const ref = body.payment_reference
+            ? String(body.payment_reference).trim().slice(0, 120)
+            : `BCPAY-${Date.now().toString(36).toUpperCase()}-${randomHex4()}`;
+
+          if (kind === "deposit") {
+            if (loan.deposit_paid) throw new HttpError("The deposit for this loan is already paid", 409);
+            const res = await env.DB.prepare(
+              `UPDATE loans SET deposit_paid = 1, deposit_paid_at = datetime('now'),
+                                deposit_method = ?, deposit_reference = ?, updated_at = datetime('now')
+                WHERE id = ? AND deposit_paid = 0`,
+            )
+              .bind(payMethod, ref, loan.id)
+              .run();
+            if (!res.meta?.changes) throw new HttpError("The deposit was just paid, please refresh", 409);
+          } else if (kind === "insurance") {
+            if (loan.insurance_paid) throw new HttpError("The insurance for this loan is already paid", 409);
+            if (!loan.deposit_paid) {
+              throw new HttpError("Pay the deposit first so the insurance sits on top of it", 409);
+            }
+            const res = await env.DB.prepare(
+              `UPDATE loans SET insurance_paid = 1, insurance_paid_at = datetime('now'),
+                                insurance_method = ?, insurance_reference = ?, updated_at = datetime('now')
+                WHERE id = ? AND insurance_paid = 0`,
+            )
+              .bind(payMethod, ref, loan.id)
+              .run();
+            if (!res.meta?.changes) throw new HttpError("The insurance was just paid, please refresh", 409);
+          } else if (kind === "rental") {
+            if (loan.rental_paid) throw new HttpError("The rental charge for this loan is already paid", 409);
+            if (Number(loan.rental_total) <= 0) throw new HttpError("This loan has no rental charge to pay", 409);
+            if (!loan.deposit_paid) {
+              throw new HttpError("Pay the deposit first so the rental sits on top of it", 409);
+            }
+            const res = await env.DB.prepare(
+              `UPDATE loans SET rental_paid = 1, rental_paid_at = datetime('now'),
+                                rental_method = ?, rental_reference = ?, updated_at = datetime('now')
+                WHERE id = ? AND rental_paid = 0 AND rental_total > 0`,
+            )
+              .bind(payMethod, ref, loan.id)
+              .run();
+            if (!res.meta?.changes) throw new HttpError("The rental was just paid, please refresh", 409);
+          }
+
+          const updated = await findLoanById(env, loan.id);
+          const amount =
+            kind === "deposit"
+              ? Number(loan.deposit_amount)
+              : kind === "insurance"
+                ? Number(loan.insurance_amount)
+                : Number(loan.rental_total);
+          return jsonResponse(
+            {
+              success: true,
+              loan: {
+                ...presentLoan(updated, user),
+                charges: presentCharges(updated),
+                payment: { kind, amount, method: payMethod, reference: ref },
+              },
+            },
+            201,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/loans\/([^/]+)\/handover$/);
+        if (m && method === "PATCH") {
+          await markOverdueLoans(env);
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.owner_id !== user.id) throw new HttpError("Only the item owner can confirm the handover", 403);
+          if (loan.stage !== "awaiting_handover") {
+            throw new HttpError(`This loan is already ${loan.stage.replace("_", " ")}`, 409);
+          }
+          const body = await readBody(request);
+          const code = String(body.code || "").trim();
+          if (!code || code !== loan.handover_code) throw new HttpError("Incorrect handover code", 400);
+          const busy = await env.DB.prepare(
+            "SELECT 1 FROM loans WHERE item_id = ? AND handed_over_at IS NOT NULL AND returned_at IS NULL LIMIT 1",
+          )
+            .bind(loan.item_id)
+            .first();
+          if (busy) throw new HttpError("This item is still out on another loan", 409);
+
+          const res = await env.DB.prepare(
+            "UPDATE loans SET handed_over_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'active' AND handed_over_at IS NULL",
+          )
+            .bind(loan.id)
+            .run();
+          if (!res.meta?.changes) throw new HttpError("This loan was just changed, please refresh", 409);
+          await env.DB.prepare("UPDATE items SET is_available = 0, updated_at = datetime('now') WHERE id = ?")
+            .bind(loan.item_id)
+            .run();
+          const updated = await findLoanById(env, loan.id);
+          return jsonResponse(
+            { success: true, loan: { ...presentLoan(updated, user), charges: presentCharges(updated) } },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/loans\/([^/]+)\/return$/);
+        if (m && method === "PATCH") {
+          await markOverdueLoans(env);
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.owner_id !== user.id) throw new HttpError("Only the item owner can confirm the return", 403);
+          if (loan.stage !== "on_loan" && loan.stage !== "overdue") {
+            throw new HttpError(
+              loan.stage === "returned" ? "This loan is already returned" : "This item hasn't been handed over yet",
+              409,
+            );
+          }
+          const refundRef = `BCREF-RET-${loan.id}-${Date.now().toString(36).toUpperCase()}`;
+          const res = await env.DB.prepare(
+            "UPDATE loans SET status = 'returned', returned_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND handed_over_at IS NOT NULL AND returned_at IS NULL",
+          )
+            .bind(loan.id)
+            .run();
+          if (!res.meta?.changes) throw new HttpError("This loan was just changed, please refresh", 409);
+
+          const stmts = [
+            env.DB.prepare("UPDATE items SET is_available = 1, updated_at = datetime('now') WHERE id = ?").bind(
+              loan.item_id,
+            ),
+          ];
+          if (loan.deposit_paid && !loan.deposit_refunded) {
+            stmts.push(
+              env.DB.prepare(
+                "UPDATE loans SET deposit_refunded = 1, deposit_refunded_at = datetime('now'), refund_reference = ?, updated_at = datetime('now') WHERE id = ?",
+              ).bind(refundRef, loan.id),
+            );
+          }
+          await env.DB.batch(stmts);
+          const updated = await findLoanById(env, loan.id);
+          return jsonResponse(
+            { success: true, loan: { ...presentLoan(updated, user), charges: presentCharges(updated) } },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/loans\/([^/]+)$/);
+        if (m && method === "GET") {
+          await markOverdueLoans(env);
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id && user.role !== "admin") {
+            throw new HttpError("You are not allowed to view this loan", 403);
+          }
+          return jsonResponse({ success: true, loan: presentLoan(loan, user) }, 200, cors);
+        }
+      }
+
+      // ---- Reviews routes ----
+      if (path.startsWith("/api/reviews")) {
+        const user = await requireAuth(request, env);
+
+        if (path === "/api/reviews" && method === "POST") {
+          const body = await readBody(request);
+          const loanId = parseId(body.loan_id, "loan id");
+          const rating = Number(body.rating);
+          if (body.rating === undefined || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+            throw new HttpError("Rating must be a whole number from 1 to 5", 400);
+          }
+          const comment = body.comment ? String(body.comment).trim() : null;
+          if (comment && comment.length > 500) throw new HttpError("Comment can be at most 500 characters", 400);
+
+          const loan = await env.DB.prepare("SELECT id, borrower_id, owner_id, returned_at FROM loans WHERE id = ?")
+            .bind(loanId)
+            .first();
+          if (!loan) throw new HttpError("Loan not found", 404);
+          const isBorrower = loan.borrower_id === user.id;
+          const isOwner = loan.owner_id === user.id;
+          if (!isBorrower && !isOwner) throw new HttpError("You can only review loans you were part of", 403);
+          if (!loan.returned_at) throw new HttpError("You can review only after the item is returned", 409);
+
+          const revieweeId = isBorrower ? loan.owner_id : loan.borrower_id;
+          const dup = await env.DB.prepare("SELECT 1 FROM reviews WHERE loan_id = ? AND reviewer_id = ?")
+            .bind(loanId, user.id)
+            .first();
+          if (dup) throw new HttpError("You already reviewed this loan", 409);
+
+          const inserted = await env.DB.prepare(
+            "INSERT INTO reviews (loan_id, reviewer_id, reviewee_id, rating, comment) VALUES (?, ?, ?, ?, ?) RETURNING id",
+          )
+            .bind(loanId, user.id, revieweeId, rating, comment)
+            .first();
+          const review = await findReviewById(env, inserted.id);
+          return jsonResponse({ success: true, review }, 201, cors);
+        }
+
+        if ((path === "/api/reviews/received" || path === "/api/reviews/given") && method === "GET") {
+          const p = pageParams(url, 10);
+          const isReceived = path === "/api/reviews/received";
+          const col = isReceived ? "r.reviewee_id" : "r.reviewer_id";
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${REVIEW_FROM} WHERE ${col} = ?`)
+            .bind(user.id)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${REVIEW_SELECT} ${REVIEW_FROM} WHERE ${col} = ? ORDER BY r.created_at DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(user.id, p.limit, p.offset)
+            .all();
+          const payload = { success: true, ...paginated("reviews", results, countRow.total, p) };
+          if (isReceived) {
+            const sum = await env.DB.prepare(
+              "SELECT COUNT(*) AS total, COALESCE(ROUND(AVG(rating), 2), 0) AS average FROM reviews WHERE reviewee_id = ?",
+            )
+              .bind(user.id)
+              .first();
+            payload.summary = sum;
+          }
+          return jsonResponse(payload, 200, cors);
+        }
+
+        let m = path.match(/^\/api\/reviews\/user\/([^/]+)$/);
+        if (m && method === "GET") {
+          const targetId = parseId(m[1], "user id");
+          const target = await env.DB.prepare("SELECT id, full_name, avatar FROM users WHERE id = ?")
+            .bind(targetId)
+            .first();
+          if (!target) throw new HttpError("User not found", 404);
+          const p = pageParams(url, 10);
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total ${REVIEW_FROM} WHERE r.reviewee_id = ?`)
+            .bind(targetId)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT ${REVIEW_SELECT} ${REVIEW_FROM} WHERE r.reviewee_id = ? ORDER BY r.created_at DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(targetId, p.limit, p.offset)
+            .all();
+          const sum = await env.DB.prepare(
+            "SELECT COUNT(*) AS total, COALESCE(ROUND(AVG(rating), 2), 0) AS average FROM reviews WHERE reviewee_id = ?",
+          )
+            .bind(targetId)
+            .first();
+          return jsonResponse(
+            { success: true, user: target, summary: sum, ...paginated("reviews", results, countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        m = path.match(/^\/api\/reviews\/loan\/([^/]+)$/);
+        if (m && method === "GET") {
+          const loanId = parseId(m[1], "loan id");
+          const loan = await env.DB.prepare("SELECT id, borrower_id, owner_id FROM loans WHERE id = ?")
+            .bind(loanId)
+            .first();
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id && user.role !== "admin") {
+            throw new HttpError("You are not allowed to view these reviews", 403);
+          }
+          const { results } = await env.DB.prepare(
+            `SELECT ${REVIEW_SELECT} ${REVIEW_FROM} WHERE r.loan_id = ? ORDER BY r.created_at`,
+          )
+            .bind(loanId)
+            .all();
+          return jsonResponse({ success: true, reviews: results }, 200, cors);
+        }
+      }
+
+      // ---- Chats routes ----
+      if (path.startsWith("/api/chats")) {
+        const user = await requireAuth(request, env);
+
+        if (path === "/api/chats/my" && method === "GET") {
+          const p = pageParams(url, 20);
+          const countRow = await env.DB.prepare(
+            "SELECT COUNT(*) AS total FROM conversations WHERE participant1_id = ? OR participant2_id = ?",
+          )
+            .bind(user.id, user.id)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+                    CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END AS participant_id,
+                    peer.full_name AS participant_name,
+                    peer.avatar AS participant_avatar,
+                    COALESCE(i.id, li.id) AS item_id,
+                    COALESCE(i.title, li.title) AS item_title,
+                    (SELECT m.text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
+                    (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
+                    (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ? AND m.is_read = 0) AS unread_count
+               FROM conversations c
+               JOIN users peer ON peer.id = CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END
+               LEFT JOIN loans l ON l.id = c.loan_id
+               LEFT JOIN items i ON i.id = c.item_id
+               LEFT JOIN items li ON li.id = l.item_id
+              WHERE c.participant1_id = ? OR c.participant2_id = ?
+              ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
+              LIMIT ? OFFSET ?`,
+          )
+            .bind(user.id, user.id, user.id, user.id, user.id, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            { success: true, ...paginated("conversations", results, countRow.total, p) },
+            200,
+            cors,
+          );
+        }
+
+        if (path === "/api/chats/admin" && method === "POST") {
+          const admin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").first();
+          if (!admin) throw new HttpError("No admin is available right now", 503);
+          if (admin.id === user.id) throw new HttpError("You cannot start a conversation with yourself", 400);
+          const conv = await getOrCreateConversation(env, { userId1: user.id, userId2: admin.id });
+          const full = await findConversationForViewer(env, conv.id, user.id);
+          return jsonResponse({ success: true, conversation: full }, 201, cors);
+        }
+
+        let m = path.match(/^\/api\/chats\/loan\/([^/]+)$/);
+        if (m && method === "POST") {
+          await markOverdueLoans(env);
+          const loanId = parseId(m[1], "loan id");
+          const loan = await findLoanById(env, loanId);
+          if (!loan) throw new HttpError("Loan not found", 404);
+          const isBorrower = loan.borrower_id === user.id;
+          const isOwner = loan.owner_id === user.id;
+          if (!isBorrower && !isOwner && user.role !== "admin") {
+            throw new HttpError("You are not part of this loan", 403);
+          }
+          if (!CHAT_STAGES.includes(loan.stage)) {
+            throw new HttpError(`Chat is not available while this loan is ${loan.stage.replace("_", " ")}`, 403);
+          }
+          const otherUserId = isBorrower ? loan.owner_id : loan.borrower_id;
+          const conv = await getOrCreateConversation(env, { loanId, userId1: user.id, userId2: otherUserId });
+          const full = await findConversationForViewer(env, conv.id, user.id);
+          return jsonResponse({ success: true, conversation: full }, 201, cors);
+        }
+
+        if (path === "/api/chats" && method === "POST") {
+          const body = await readBody(request);
+          const participantId = parseId(body.participant_id, "participant id");
+          if (participantId === user.id) throw new HttpError("You cannot start a conversation with yourself", 400);
+          const participant = await env.DB.prepare("SELECT id, role FROM users WHERE id = ?")
+            .bind(participantId)
+            .first();
+          if (!participant) throw new HttpError("Participant not found", 404);
+
+          const loanId =
+            body.loan_id !== undefined && body.loan_id !== null ? parseId(body.loan_id, "loan id") : null;
+          const itemId =
+            body.item_id !== undefined && body.item_id !== null ? parseId(body.item_id, "item id") : null;
+
+          let conv;
+          if (loanId) {
+            await markOverdueLoans(env);
+            const loan = await findLoanById(env, loanId);
+            if (!loan) throw new HttpError("Loan not found", 404);
+            const parties = [loan.borrower_id, loan.owner_id].filter((id, i, arr) => arr.indexOf(id) === i);
+            const userIsParty = parties.includes(user.id);
+            if (!userIsParty && user.role !== "admin") throw new HttpError("You are not part of this loan", 403);
+            if (!parties.includes(participantId)) {
+              throw new HttpError("You can only chat with the borrower or owner of this loan", 400);
+            }
+            if (!CHAT_STAGES.includes(loan.stage)) {
+              throw new HttpError(`Chat is not available while this loan is ${loan.stage.replace("_", " ")}`, 403);
+            }
+            const otherUserId = userIsParty ? parties.find((id) => id !== user.id) : participantId;
+            conv = await getOrCreateConversation(env, { loanId, userId1: user.id, userId2: otherUserId });
+          } else if (itemId) {
+            const item = await env.DB.prepare("SELECT id, owner_id FROM items WHERE id = ?").bind(itemId).first();
+            if (!item) throw new HttpError("Item not found", 404);
+            if (item.owner_id !== user.id && item.owner_id !== participantId && user.role !== "admin") {
+              throw new HttpError("You can only chat about an item you own or want to borrow", 403);
+            }
+            conv = await getOrCreateConversation(env, { itemId, userId1: user.id, userId2: participantId });
+          } else {
+            if (user.role !== "admin" && participant.role !== "admin") {
+              throw new HttpError("Direct chat is only available between a user and an admin", 403);
+            }
+            conv = await getOrCreateConversation(env, { userId1: user.id, userId2: participantId });
+          }
+          const full = await findConversationForViewer(env, conv.id, user.id);
+          return jsonResponse({ success: true, conversation: full }, 201, cors);
+        }
+
+        m = path.match(/^\/api\/chats\/([^/]+)\/messages$/);
+        if (m) {
+          const convId = parseId(m[1], "conversation id");
+          const conv = await env.DB.prepare("SELECT * FROM conversations WHERE id = ?").bind(convId).first();
+          if (!conv) throw new HttpError("Conversation not found", 404);
+          const isMember = conv.participant1_id === user.id || conv.participant2_id === user.id;
+          if (!isMember && user.role !== "admin") throw new HttpError("Conversation not found", 404);
+
+          if (method === "GET") {
+            const p = pageParams(url, 20);
+            const countRow = await env.DB.prepare(
+              "SELECT COUNT(*) AS total FROM messages WHERE conversation_id = ?",
+            )
+              .bind(convId)
+              .first();
+            const { results } = await env.DB.prepare(
+              `SELECT m.id, m.conversation_id, m.sender_id, m.text, m.is_read, m.created_at,
+                      u.full_name AS sender_name, u.avatar AS sender_avatar
+                 FROM messages m JOIN users u ON u.id = m.sender_id
+                WHERE m.conversation_id = ?
+                ORDER BY m.created_at ASC, m.id ASC
+                LIMIT ? OFFSET ?`,
+            )
+              .bind(convId, p.limit, p.offset)
+              .all();
+            return jsonResponse(
+              { success: true, ...paginated("messages", results.map(normalizeMessage), countRow.total, p) },
+              200,
+              cors,
+            );
+          }
+
+          if (method === "POST") {
+            if (conv.loan_id) {
+              await markOverdueLoans(env);
+              const loan = await findLoanById(env, conv.loan_id);
+              if (loan && !CHAT_STAGES.includes(loan.stage)) {
+                throw new HttpError(`Chat is closed because this loan is ${loan.stage.replace("_", " ")}`, 403);
+              }
+            }
+            const body = await readBody(request);
+            const text = String(body.text ?? "").trim();
+            if (!text) throw new HttpError("Message cannot be empty", 400);
+            if (text.length > MAX_MESSAGE_TEXT) {
+              throw new HttpError(`Message cannot exceed ${MAX_MESSAGE_TEXT} characters`, 400);
+            }
+            const inserted = await env.DB.prepare(
+              "INSERT INTO messages (conversation_id, sender_id, text) VALUES (?, ?, ?) RETURNING id",
+            )
+              .bind(convId, user.id, text)
+              .first();
+            await env.DB.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?")
+              .bind(convId)
+              .run();
+            const message = await env.DB.prepare(
+              `SELECT m.id, m.conversation_id, m.sender_id, m.text, m.is_read, m.created_at,
+                      u.full_name AS sender_name, u.avatar AS sender_avatar
+                 FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?`,
+            )
+              .bind(inserted.id)
+              .first();
+            return jsonResponse({ success: true, message: normalizeMessage(message) }, 201, cors);
+          }
+        }
+
+        m = path.match(/^\/api\/chats\/([^/]+)\/read$/);
+        if (m && method === "PATCH") {
+          const convId = parseId(m[1], "conversation id");
+          const conv = await env.DB.prepare("SELECT * FROM conversations WHERE id = ?").bind(convId).first();
+          if (!conv) throw new HttpError("Conversation not found", 404);
+          const isMember = conv.participant1_id === user.id || conv.participant2_id === user.id;
+          if (!isMember && user.role !== "admin") throw new HttpError("Conversation not found", 404);
+          await env.DB.prepare(
+            "UPDATE messages SET is_read = 1 WHERE conversation_id = ? AND sender_id <> ? AND is_read = 0",
+          )
+            .bind(convId, user.id)
+            .run();
+          return jsonResponse({ success: true }, 200, cors);
+        }
+      }
+
+      return jsonResponse({ success: false, error: "not found", message: "Route not found" }, 404, cors);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        const body = { success: false, message: err.message };
+        if (err.code) body.code = err.code;
+        return jsonResponse(body, err.status, cors);
+      }
+      return jsonResponse(
+        { success: false, message: err?.message || "Internal server error" },
+        500,
+        cors,
+      );
+    }
+  },
+};

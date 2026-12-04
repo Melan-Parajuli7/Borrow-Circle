@@ -11,7 +11,7 @@ class AppConstants {
   /// - iOS simulator:    `http://localhost:5000`
   /// - Physical device:  your computer's LAN IP, e.g.
   ///   `http://192.168.x.x:3000`
-  static const String baseUrl = "http://10.0.2.2:3000";
+  static const String baseUrl = "https://borrow-circle-backend.cpnnabingovnp.workers.dev";
 
   /// Base path for all API endpoints.
   static const String apiPrefix = '/api';

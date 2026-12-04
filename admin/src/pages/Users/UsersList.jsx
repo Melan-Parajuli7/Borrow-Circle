@@ -12,7 +12,7 @@ import useApi from "../../hooks/useApi";
 import { listUsers } from "../../api/users";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatNumber } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Every account, searchable by name/email and filterable by role.
 export default function UsersList() {

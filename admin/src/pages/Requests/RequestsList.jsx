@@ -14,7 +14,7 @@ import { listRequests, approveRequest, rejectRequest } from "../../api/requests"
 import { errorMessage } from "../../api/axios";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatNumber, truncate } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Every borrow request. Admins may approve/reject any request (the same
 // business rules as owners apply: pending only, no overlap, item available).

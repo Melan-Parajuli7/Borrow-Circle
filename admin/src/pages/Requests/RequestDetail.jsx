@@ -10,7 +10,7 @@ import useApi from "../../hooks/useApi";
 import { getRequest, approveRequest, rejectRequest } from "../../api/requests";
 import { errorMessage } from "../../api/axios";
 import { formatDateTime } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // One request with its item and both people; approval is available here too.
 export default function RequestDetail() {

@@ -3,6 +3,7 @@ import { Outlet, useLocation } from "react-router-dom";
 import Sidebar from "../ui/Sidebar";
 import Header from "../ui/Header";
 import { listSupportChats } from "../../api/chats";
+import { listRequests } from "../../api/requests";
 import styles from "./layout.module.css";
 
 const COLLAPSE_KEY = "bc_admin_sidebar_collapsed";
@@ -19,6 +20,7 @@ export default function AdminLayout() {
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [supportBadge, setSupportBadge] = useState(0);
+  const [requestBadge, setRequestBadge] = useState(0);
   const location = useLocation();
   const [renderedPath, setRenderedPath] = useState(location.pathname);
 
@@ -33,10 +35,10 @@ export default function AdminLayout() {
     setMobileOpen(false);
   }
 
-  // Support unread badge, refreshed periodically
+  // Attention badges, refreshed periodically.
   useEffect(() => {
     let alive = true;
-    const loadBadge = () =>
+    const loadBadges = () => {
       listSupportChats({ page: 1, limit: 50 })
         .then(({ data }) => {
           if (!alive) return;
@@ -51,8 +53,17 @@ export default function AdminLayout() {
           if (alive) setSupportBadge(0);
         });
 
-    loadBadge();
-    const timer = setInterval(loadBadge, 30000);
+      listRequests({ status: "pending", page: 1, limit: 1 })
+        .then(({ data }) => {
+          if (alive) setRequestBadge(data.total || 0);
+        })
+        .catch(() => {
+          if (alive) setRequestBadge(0);
+        });
+    };
+
+    loadBadges();
+    const timer = setInterval(loadBadges, 30000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -69,6 +80,7 @@ export default function AdminLayout() {
           setCollapsed((value) => !value);
           setMobileOpen(false);
         }}
+        requestBadge={requestBadge}
         supportBadge={supportBadge}
       />
 

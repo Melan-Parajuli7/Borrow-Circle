@@ -16,7 +16,7 @@ import UserRoleForm from "../../components/forms/UserRoleForm";
 import { errorMessage } from "../../api/axios";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatNumber } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // One account: profile, role management, deletion (guarded server-side),
 // and the items they own.

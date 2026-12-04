@@ -13,7 +13,7 @@ import { listReviews, deleteReview } from "../../api/reviews";
 import { errorMessage } from "../../api/axios";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatNumber, truncate } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Every review, with moderation (delete) for inappropriate content.
 export default function ReviewsList() {

@@ -8,7 +8,7 @@ import useApi from "../../hooks/useApi";
 import { getReview, deleteReview } from "../../api/reviews";
 import { errorMessage } from "../../api/axios";
 import { formatDateTime } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // One review in full, with the delete action for moderation.
 export default function ReviewDetail() {

@@ -14,7 +14,7 @@ import { listItems, deleteItem } from "../../api/items";
 import { errorMessage } from "../../api/axios";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatNumber, titleCase } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Every listed item with admin-only deletion.
 export default function ItemsList() {

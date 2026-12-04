@@ -6,7 +6,7 @@ import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import useApi from "../../hooks/useApi";
 import { getLoan } from "../../api/loans";
 import { formatDateTime, formatMoney } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // One loan. Admins also see the handover code (it is returned to admins by
 // the API, the same as to the borrower).

@@ -10,7 +10,7 @@ import useApi from "../../hooks/useApi";
 import { listSupportChats } from "../../api/chats";
 import { buildQuery } from "../../utils/helpers";
 import { formatNumber, timeAgo, truncate } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Support threads only: conversations where an admin takes part.
 // Private user-to-user chats are never listed here.

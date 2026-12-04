@@ -12,7 +12,7 @@ import useApi from "../../hooks/useApi";
 import { listLoans } from "../../api/loans";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatMoney, formatNumber, titleCase } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Short label for the money state of a loan, used both in the table header
 // and in each row.

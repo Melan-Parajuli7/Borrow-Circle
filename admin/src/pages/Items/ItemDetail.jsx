@@ -10,7 +10,7 @@ import useApi from "../../hooks/useApi";
 import { getItem, deleteItem } from "../../api/items";
 import { errorMessage } from "../../api/axios";
 import { formatDate, titleCase, truncate } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Full item record, including who owns it and its loan history guard.
 export default function ItemDetail() {

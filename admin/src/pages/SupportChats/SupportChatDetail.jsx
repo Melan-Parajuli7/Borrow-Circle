@@ -8,7 +8,7 @@ import useApi from "../../hooks/useApi";
 import useAuth from "../../hooks/useAuth";
 import { getSupportChatMessages, sendSupportMessage } from "../../api/chats";
 import { timeAgo } from "../../utils/format";
-import styles from "../pages.module.css";
+import styles from "../../styles/pages.module.css";
 
 // Mirrors the DB check on messages.text
 const MAX_LENGTH = 5000;

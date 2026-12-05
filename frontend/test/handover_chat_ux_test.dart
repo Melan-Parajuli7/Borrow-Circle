@@ -288,9 +288,9 @@ void main() {
     });
 
     testWidgets(
-      'borrower gets a filled refresh button that re-reads the loan',
+      'owner gets a filled refresh button that re-reads the loan',
       (tester) async {
-        final repo = await _pumpHandover(tester, borrower, _loan());
+        final repo = await _pumpHandover(tester, owner, _loan());
 
         final button = find.widgetWithText(FilledButton, 'Refresh status');
         expect(button, findsOneWidget);
@@ -323,10 +323,10 @@ void main() {
       },
     );
 
-    testWidgets('owner gets the confirm button and the header refresh action', (
+    testWidgets('borrower gets the confirm button and the header refresh action', (
       tester,
     ) async {
-      final repo = await _pumpHandover(tester, owner, _loan());
+      final repo = await _pumpHandover(tester, borrower, _loan());
 
       final title = find.descendant(
         of: find.byType(SliverAppBar),
@@ -339,16 +339,16 @@ void main() {
       );
       expect(find.widgetWithText(FilledButton, 'Refresh status'), findsNothing);
 
-      // The refresh action lives in the header for the owner.
+      // The refresh action lives in the header for the borrower.
       await tester.tap(find.byIcon(Icons.refresh));
       await tester.pumpAndSettle();
       expect(repo.fetches, 2);
     });
 
-    testWidgets('borrower screen polls while the handover is pending', (
+    testWidgets('owner screen polls while the handover is pending', (
       tester,
     ) async {
-      final repo = await _pumpHandover(tester, borrower, _loan());
+      final repo = await _pumpHandover(tester, owner, _loan());
       expect(repo.fetches, 1);
 
       // The one-time code starts as 123456, so these digits are not on screen.
@@ -372,8 +372,8 @@ void main() {
       expect(find.byType(QrImageView), findsOneWidget);
     });
 
-    testWidgets('owner screen does not poll', (tester) async {
-      final repo = await _pumpHandover(tester, owner, _loan());
+    testWidgets('borrower screen does not poll', (tester) async {
+      final repo = await _pumpHandover(tester, borrower, _loan());
       expect(repo.fetches, 1);
 
       await tester.pump(const Duration(seconds: 9));
@@ -398,9 +398,9 @@ void main() {
     );
 
     testWidgets(
-      'owner enters 6-digit code via keypad and enables Confirm handover',
+      'borrower enters 6-digit code via keypad and enables Confirm handover',
       (tester) async {
-        await _pumpHandover(tester, owner, _loan());
+        await _pumpHandover(tester, borrower, _loan());
 
         expect(find.text('HANDOVER CODE'), findsOneWidget);
         expect(find.widgetWithText(OutlinedButton, 'Scan QR code'), findsOneWidget);

@@ -383,8 +383,8 @@ class LoanCard extends StatelessWidget {
     Widget? action;
     if (loan.awaitingHandover) {
       action = PrimaryButton(
-        text: _iAmOwner ? 'Confirm handover' : 'Show handover code',
-        icon: _iAmOwner ? Icons.check : Icons.qr_code_2,
+        text: _iAmOwner ? 'Show handover code' : 'Confirm handover',
+        icon: _iAmOwner ? Icons.qr_code_2 : Icons.qr_code_scanner,
         onPressed: () => _open(context, HandoverScreen(loanId: loan.id)),
       );
     } else if (loan.isOut) {

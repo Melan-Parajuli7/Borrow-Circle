@@ -47,6 +47,10 @@ export const CellMain = ({ children, sub }) => (
   </div>
 );
 
+const API_ORIGIN = (
+  import.meta.env.VITE_API_URL || "http://localhost:3000/api"
+).replace(/\/api\/?$/, "");
+
 export const Thumb = ({ src, alt }) => {
   if (!src) {
     return (
@@ -56,7 +60,7 @@ export const Thumb = ({ src, alt }) => {
     );
   }
   // Avatars/images are stored as "/uploads/..." on the API host
-  const url = src.startsWith("http") ? src : `http://localhost:3000${src}`;
+  const url = src.startsWith("http") ? src : `${API_ORIGIN}${src}`;
   return <img className={styles.thumb} src={url} alt={alt || ""} loading="lazy" />;
 };
 

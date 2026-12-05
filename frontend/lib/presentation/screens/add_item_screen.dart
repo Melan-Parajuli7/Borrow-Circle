@@ -102,7 +102,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
     final picker = ImagePicker();
     final picked = await picker.pickImage(
       source: ImageSource.gallery,
-      imageQuality: 80,
+      maxWidth: 1200,
+      maxHeight: 1200,
+      imageQuality: 78,
     );
     if (picked != null && mounted) {
       setState(() => _photos.add(picked));

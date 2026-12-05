@@ -66,7 +66,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _GuidelineTile(
                   icon: Icons.qr_code_2,
                   title: 'Secure handover',
-                  text: 'The borrower shows the 6-digit code or QR; the owner confirms it.',
+                  text: 'The owner shows the 6-digit code or QR; the borrower scans or enters it to confirm.',
                 ),
                 _GuidelineTile(
                   icon: Icons.assignment_turned_in_outlined,

@@ -1,11 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../widgets/app_widgets.dart';
 
-/// QR scanner screen for scanning the borrower's handover code.
+/// QR scanner screen for scanning the owner's handover code.
 ///
 /// Displays the camera viewfinder, detects QR codes, and returns the
 /// scanned [String] code to the caller via [Navigator.pop].
@@ -13,8 +16,8 @@ import '../widgets/app_widgets.dart';
 /// Camera access is asked for on the way in, and every failure mode has a
 /// readable state on screen rather than a black rectangle:
 ///   * permission permanently denied  -> "Open settings" button
-///   * no camera on the device         -> explanation, no dead end
-///   * scanner start failure           -> "Try again" retry
+///   * camera start failure           -> "Try again" + "Scan from gallery"
+///   * manual fallback                -> return to 6-digit PIN entry
 class QrScannerScreen extends StatefulWidget {
   /// Creates a [QrScannerScreen] with an optional [key].
   const QrScannerScreen({super.key});
@@ -23,50 +26,72 @@ class QrScannerScreen extends StatefulWidget {
   State<QrScannerScreen> createState() => _QrScannerScreenState();
 }
 
-class _QrScannerScreenState extends State<QrScannerScreen> {
+class _QrScannerScreenState extends State<QrScannerScreen>
+    with WidgetsBindingObserver {
   /// Fixed colours for anything drawn over the live camera feed.
-  ///
-  /// The preview and the scrim above it are dark in BOTH app themes, so the
-  /// framing box and its hint text must stay light in both as well — following
-  /// `colorScheme.onSurface` here would put dark text on a dimmed camera.
-  /// These are the same values the theme uses for its own "on scrim" layers.
   static const _onCamera = Colors.white;
 
-  final MobileScannerController _controller = MobileScannerController(
-    detectionSpeed: DetectionSpeed.normal,
-    formats: const [BarcodeFormat.qrCode],
-    autoStart: false,
-  );
+  MobileScannerController? _controller;
+  int _scannerKey = 0;
 
   bool _isScanning = true;
   bool _torchOn = false;
   bool _checkingPermission = true;
   bool _hasPermission = false;
   bool _permissionDenied = false;
+  bool _analyzingImage = false;
   String? _startError;
+
+  MobileScannerController _createController() => MobileScannerController(
+    detectionSpeed: DetectionSpeed.normal,
+    formats: const [BarcodeFormat.qrCode],
+    autoStart: true,
+  );
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _requestPermissionAndStart();
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _controller?.dispose();
     super.dispose();
   }
 
-  /// Asks for the camera, then starts the scanner once [MobileScanner] mounts.
-  ///
-  /// `permanentlyDenied` (Android "Don't allow again" / iOS "Don't Allow")
-  /// has no route back to the app, so the screen offers the settings shortcut.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final controller = _controller;
+    if (controller == null || !_hasPermission || !mounted) return;
+    if (!controller.value.isInitialized) return;
+
+    switch (state) {
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        return;
+      case AppLifecycleState.resumed:
+        if (_isScanning && _startError == null) {
+          unawaited(controller.start());
+        }
+      case AppLifecycleState.inactive:
+        unawaited(controller.stop());
+    }
+  }
+
+  /// Asks for camera access first, then mounts [MobileScanner] with `autoStart: true`
+  /// so the platform camera view initializes without racing a manual start call.
   Future<void> _requestPermissionAndStart() async {
     setState(() {
       _checkingPermission = true;
       _hasPermission = false;
       _permissionDenied = false;
       _startError = null;
+      _torchOn = false;
+      _isScanning = true;
     });
 
     var status = await Permission.camera.status;
@@ -76,6 +101,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     if (!mounted) return;
 
     if (!status.isGranted) {
+      await _controller?.dispose();
+      _controller = null;
       setState(() {
         _checkingPermission = false;
         _hasPermission = false;
@@ -84,57 +111,78 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       return;
     }
 
+    await _controller?.dispose();
+    _controller = _createController();
+    if (!mounted) return;
+
     setState(() {
       _checkingPermission = false;
       _hasPermission = true;
-    });
-
-    // Wait for MobileScanner to attach its controller before starting camera.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _startScanner();
+      _scannerKey++;
     });
   }
 
-  Future<void> _startScanner() async {
-    setState(() {
-      _isScanning = true;
-      _startError = null;
-    });
-    try {
-      await _controller.start();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isScanning = false;
-        _startError = 'Could not start the camera: $e';
-      });
-    }
-  }
-
-  void _onDetect(BarcodeCapture capture) {
-    if (!_isScanning || !mounted) return;
+  String? _extractCode(BarcodeCapture? capture) {
+    if (capture == null) return null;
     String? candidate;
     for (final barcode in capture.barcodes) {
       final raw = barcode.rawValue?.trim();
       if (raw == null || raw.isEmpty) continue;
       final compact = raw.replaceAll(RegExp(r'\s+'), '');
       if (RegExp(r'^\d{6}$').hasMatch(compact)) {
-        candidate = compact;
-        break;
+        return compact;
       }
       final match = RegExp(r'\b(\d{6})\b').firstMatch(raw);
       if (match != null) {
-        candidate = match.group(1);
-        break;
+        return match.group(1);
       }
       candidate ??= compact;
     }
-    if (candidate == null || candidate.isEmpty) return;
+    return (candidate == null || candidate.isEmpty) ? null : candidate;
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (!_isScanning || !mounted) return;
+    final candidate = _extractCode(capture);
+    if (candidate == null) return;
 
     // Stop before popping so the caller cannot be handed the same code twice.
     setState(() => _isScanning = false);
-    _controller.stop();
+    _controller?.stop();
     Navigator.pop(context, candidate);
+  }
+
+  Future<void> _scanFromGallery() async {
+    if (_analyzingImage) return;
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (picked == null || !mounted) return;
+
+    setState(() => _analyzingImage = true);
+    final tempController = _controller == null ? _createController() : null;
+    try {
+      final controller = _controller ?? tempController!;
+      final capture = await controller.analyzeImage(picked.path);
+      if (!mounted) return;
+      final code = _extractCode(capture);
+      if (code != null) {
+        setState(() => _isScanning = false);
+        await _controller?.stop();
+        if (mounted) Navigator.pop(context, code);
+        return;
+      }
+      showSnack(
+        context,
+        'No handover QR code found in that image.',
+        isError: true,
+      );
+    } catch (e) {
+      if (mounted) {
+        showSnack(context, 'Could not read QR from image: $e', isError: true);
+      }
+    } finally {
+      await tempController?.dispose();
+      if (mounted) setState(() => _analyzingImage = false);
+    }
   }
 
   @override
@@ -146,18 +194,29 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         centerTitle: true,
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
-        // the bar is brand teal, so the status bar icons must be light
         systemOverlayStyle: SystemUiOverlayStyle.light,
         actions: [
-          if (_hasPermission)
+          IconButton(
+            icon: Icon(
+              Icons.photo_library_outlined,
+              color: scheme.onPrimary,
+            ),
+            onPressed: _analyzingImage ? null : _scanFromGallery,
+            tooltip: 'Scan QR from gallery',
+          ),
+          if (_hasPermission && _controller != null)
             IconButton(
               icon: Icon(
                 _torchOn ? Icons.flash_on : Icons.flash_off,
                 color: scheme.onPrimary,
               ),
               onPressed: () async {
-                await _controller.toggleTorch();
-                if (mounted) setState(() => _torchOn = !_torchOn);
+                try {
+                  await _controller!.toggleTorch();
+                  if (mounted) setState(() => _torchOn = !_torchOn);
+                } catch (_) {
+                  // Ignore torch errors on devices without flash.
+                }
               },
               tooltip: 'Toggle flash',
             ),
@@ -167,16 +226,23 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           ? bodyBody()
           : _permissionDenied
           ? _permissionDeniedBody()
-          : (_startError != null)
+          : (_startError != null || _controller == null)
           ? _errorBody()
           : MobileScanner(
-              controller: _controller,
-              // A scan overlay makes it obvious where to point the camera and
-              // keeps the preview from filling the whole screen.
+              key: ValueKey(_scannerKey),
+              controller: _controller!,
               overlayBuilder: (context, constraints) => _scanOverlay(),
               placeholderBuilder: (context, constraints) => bodyBody(),
-              errorBuilder: (context, error, stackTrace) =>
-                  _errorBody('The camera could not be opened.'),
+              errorBuilder: (context, error, stackTrace) {
+                final details = error.errorDetails?.message;
+                final msg = error.errorCode ==
+                        MobileScannerErrorCode.permissionDenied
+                    ? 'Camera permission is required to scan the QR code.'
+                    : (details != null && details.trim().isNotEmpty
+                          ? 'The camera could not be opened ($details).'
+                          : 'The camera could not be opened on this device.');
+                return _errorBody(msg);
+              },
               onDetect: _onDetect,
             ),
     );
@@ -230,7 +296,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(32, 0, 32, 40),
               child: Text(
-                'Point the camera at the borrower\u2019s QR code.\n'
+                'Point the camera at the owner\u2019s QR code.\n'
                 'It fills the code in for you automatically.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
@@ -254,12 +320,12 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         icon: Icons.no_photography_outlined,
         title: 'Camera access needed',
         message:
-            'BorrowCircle uses the camera only to read the borrower\u2019s '
+            'BorrowCircle uses the camera only to read the owner\u2019s '
             'handover QR code. Turn the camera on in Settings and come back.',
         action: Column(
           children: [
             SizedBox(
-              width: 220,
+              width: 240,
               child: PrimaryButton(
                 text: 'Open settings',
                 icon: Icons.settings,
@@ -268,10 +334,19 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             ),
             const SizedBox(height: 8),
             SizedBox(
-              width: 220,
+              width: 240,
               child: OutlinedButton(
                 onPressed: _requestPermissionAndStart,
                 child: const Text('Try again'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 240,
+              child: OutlinedButton.icon(
+                onPressed: _analyzingImage ? null : _scanFromGallery,
+                icon: const Icon(Icons.photo_library_outlined),
+                label: const Text('Scan QR from gallery'),
               ),
             ),
             const SizedBox(height: 8),
@@ -298,17 +373,28 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         action: Column(
           children: [
             SizedBox(
-              width: 220,
+              width: 240,
               child: PrimaryButton(
                 text: 'Try again',
                 icon: Icons.refresh,
-                onPressed: _startScanner,
+                onPressed: _requestPermissionAndStart,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 240,
+              child: OutlinedButton.icon(
+                onPressed: _analyzingImage ? null : _scanFromGallery,
+                icon: const Icon(Icons.photo_library_outlined),
+                label: Text(
+                  _analyzingImage ? 'Reading image...' : 'Scan QR from gallery',
+                ),
               ),
             ),
             const SizedBox(height: 8),
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+              child: const Text('Enter 6-digit code instead'),
             ),
           ],
         ),

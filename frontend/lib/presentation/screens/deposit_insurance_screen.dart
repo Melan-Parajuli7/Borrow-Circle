@@ -377,8 +377,8 @@ class _DepositInsuranceScreenState extends State<DepositInsuranceScreen> {
           const InfoBanner(
             icon: Icons.verified_user_outlined,
             text:
-                'Everything is settled. You can now show the handover code '
-                'to the owner.',
+                'Everything is settled. You can now scan or enter the owner\u2019s '
+                'handover code to confirm pickup.',
           )
         else ...[
           Text(

@@ -169,9 +169,13 @@ async function readBody(request) {
   const ct = (request.headers.get("Content-Type") || "").toLowerCase();
   if (ct.includes("multipart/form-data")) {
     const fd = await request.formData();
-    const body = {};
+    const body = { _files: {} };
     for (const [k, v] of fd.entries()) {
-      if (typeof v === "string") body[k] = v;
+      if (typeof v === "string") {
+        body[k] = v;
+      } else if (v && typeof v.arrayBuffer === "function" && v.size > 0) {
+        body._files[k] = v;
+      }
     }
     return body;
   }
@@ -355,12 +359,75 @@ function presentLoan(loan, user) {
   const norm = normalizeLoan(loan);
   const { handover_code, ...rest } = norm;
   if (
-    (user.id === norm.borrower_id && norm.stage === "awaiting_handover") ||
+    (user.id === norm.owner_id && norm.stage === "awaiting_handover") ||
     user.role === "admin"
   ) {
     rest.handover_code = handover_code;
   }
   return rest;
+}
+
+const IMAGE_MIME_BY_EXT = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+};
+
+const EXT_BY_MIME = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function storeUploadedImage(env, file, folder) {
+  if (!file || typeof file.arrayBuffer !== "function") return null;
+  if (file.size > 1400000) {
+    throw new HttpError("Image is too large (max 1.4 MB)", 413);
+  }
+  const rawName = String(file.name || "").toLowerCase();
+  const extFromName = rawName.includes(".") ? rawName.split(".").pop() : "";
+  const rawType = String(file.type || "").toLowerCase().split(";")[0].trim();
+  const mimeType =
+    EXT_BY_MIME[rawType]
+      ? (rawType === "image/jpg" ? "image/jpeg" : rawType)
+      : IMAGE_MIME_BY_EXT[extFromName] || null;
+  if (!mimeType) {
+    throw new HttpError("Only JPG, PNG, GIF, or WEBP images are allowed", 400);
+  }
+  const ext = EXT_BY_MIME[mimeType];
+  const id = `${Date.now()}-${randomHex4()}${randomHex4()}.${ext}`;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const data = bytesToBase64(bytes);
+
+  await env.DB.prepare(
+    "INSERT INTO media_files (id, folder, mime_type, data) VALUES (?, ?, ?, ?)",
+  )
+    .bind(id, folder, mimeType, data)
+    .run();
+
+  return folder === "items_images" ? `/uploads/items_images/${id}` : id;
 }
 
 // ---- pricing helpers ----
@@ -818,9 +885,24 @@ export default {
     const method = request.method;
 
     try {
-      // ---- Health ----
+      // ---- Health & Uploaded Media ----
       if ((path === "/api/health" || path === "/health") && method === "GET") {
         return jsonResponse({ ok: true, status: "ok", timestamp: new Date().toISOString() }, 200, cors);
+      }
+
+      const mediaMatch = path.match(/^\/(?:api\/)?uploads\/(items_images|profile_pics)\/([^/]+)$/);
+      if (mediaMatch && method === "GET") {
+        const [, folder, fileId] = mediaMatch;
+        const file = await env.DB.prepare(
+          "SELECT mime_type, data FROM media_files WHERE folder = ? AND id = ?",
+        )
+          .bind(folder, fileId)
+          .first();
+        if (!file) throw new HttpError("Image not found", 404);
+        const headers = new Headers(cors);
+        headers.set("Content-Type", file.mime_type);
+        headers.set("Cache-Control", "public, max-age=31536000, immutable");
+        return new Response(base64ToBytes(file.data), { status: 200, headers });
       }
 
       // ---- Users / Auth ----
@@ -978,7 +1060,9 @@ export default {
         const body = await readBody(request);
         const fullName = body.full_name !== undefined ? String(body.full_name).trim() : user.full_name;
         if (!fullName || fullName.length > 100) throw new HttpError("Invalid full name", 400);
-        const avatar = body.avatar !== undefined ? clean(body.avatar) || null : user.avatar;
+        const uploadedAvatar = await storeUploadedImage(env, body._files?.avatar, "profile_pics");
+        const avatar =
+          uploadedAvatar ?? (body.avatar !== undefined ? clean(body.avatar) || null : user.avatar);
         const updated = await env.DB.prepare(
           `UPDATE users SET full_name = ?, avatar = ?, updated_at = datetime('now')
             WHERE id = ?
@@ -1348,7 +1432,7 @@ export default {
             .bind(...params, p.limit, p.offset)
             .all();
           return jsonResponse(
-            { success: true, ...paginated("loans", results.map(normalizeLoan), countRow.total, p) },
+            { success: true, ...paginated("loans", results.map((r) => presentLoan(r, actor)), countRow.total, p) },
             200,
             cors,
           );
@@ -1616,7 +1700,8 @@ export default {
           if (!INSURANCE_TYPES.includes(insuranceType)) {
             throw new HttpError(`Insurance type must be one of: ${INSURANCE_TYPES.join(", ")}`, 400);
           }
-          const imageUrl = clean(body.image_url) || null;
+          const uploadedImage = await storeUploadedImage(env, body._files?.image, "items_images");
+          const imageUrl = uploadedImage ?? (clean(body.image_url) || null);
 
           const inserted = await env.DB.prepare(
             `INSERT INTO items
@@ -1709,7 +1794,9 @@ export default {
             if (!INSURANCE_TYPES.includes(insuranceType)) {
               throw new HttpError(`Insurance type must be one of: ${INSURANCE_TYPES.join(", ")}`, 400);
             }
-            const imageUrl = body.image_url !== undefined ? clean(body.image_url) || null : existing.image_url;
+            const uploadedImage = await storeUploadedImage(env, body._files?.image, "items_images");
+            const imageUrl =
+              uploadedImage ?? (body.image_url !== undefined ? clean(body.image_url) || null : existing.image_url);
 
             await env.DB.prepare(
               `UPDATE items SET title = ?, description = ?, image_url = ?, category = ?, condition = ?,
@@ -2000,7 +2087,7 @@ export default {
             .bind(...params, p.limit, p.offset)
             .all();
           return jsonResponse(
-            { success: true, ...paginated("loans", results.map(normalizeLoan), countRow.total, p) },
+            { success: true, ...paginated("loans", results.map((r) => presentLoan(r, user)), countRow.total, p) },
             200,
             cors,
           );
@@ -2140,7 +2227,7 @@ export default {
           await markOverdueLoans(env);
           const loan = await findLoanById(env, parseId(m[1], "loan id"));
           if (!loan) throw new HttpError("Loan not found", 404);
-          if (loan.owner_id !== user.id) throw new HttpError("Only the item owner can confirm the handover", 403);
+          if (loan.borrower_id !== user.id) throw new HttpError("Only the borrower can confirm the handover", 403);
           if (loan.stage !== "awaiting_handover") {
             throw new HttpError(`This loan is already ${loan.stage.replace("_", " ")}`, 409);
           }

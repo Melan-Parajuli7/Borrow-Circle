@@ -218,8 +218,8 @@ test("the owner starts the loan, which carries the money", async () => {
   assert.equal(res.json.loan.charges.deposit_amount, 200);
   assert.equal(res.json.loan.charges.insurance_amount, 100);
   assert.equal(res.json.loan.charges.amount_due, 300);
-  // the owner never sees the handover code
-  assert.equal(res.json.loan.handover_code, undefined);
+  // the owner receives the handover code to show to the borrower
+  assert.match(res.json.loan.handover_code, /^\d{6}$/);
   loan = res.json.loan;
 });
 
@@ -345,18 +345,18 @@ test("a stranger is refused the charges (403)", async () => {
 // 6. Handover
 // ============================================================================
 
-test("the borrower sees the handover code, the owner does not", async () => {
-  const asBorrower = await sessionAs(borrower);
-  const mine = await asBorrower.get(`/api/loans/${loan.id}`);
+test("the owner sees the handover code, the borrower does not", async () => {
+  const asOwner = await sessionAs(owner);
+  const mine = await asOwner.get(`/api/loans/${loan.id}`);
   assert.match(mine.json.loan.handover_code, /^\d{6}$/);
 
-  const asOwner = await sessionAs(owner);
-  const theirs = await asOwner.get(`/api/loans/${loan.id}`);
+  const asBorrower = await sessionAs(borrower);
+  const theirs = await asBorrower.get(`/api/loans/${loan.id}`);
   assert.equal(theirs.json.loan.handover_code, undefined);
 });
 
 test("a wrong handover code is a 400", async () => {
-  const client = await sessionAs(owner);
+  const client = await sessionAs(borrower);
   const res = await client.patch(`/api/loans/${loan.id}/handover`, {
     code: "000000",
   });
@@ -364,12 +364,12 @@ test("a wrong handover code is a 400", async () => {
   assert.match(res.json.message, /incorrect handover code/i);
 });
 
-test("the owner hands the item over with the right code", async () => {
-  const asBorrower = await sessionAs(borrower);
-  const code = (await asBorrower.get(`/api/loans/${loan.id}`)).json.loan
+test("the borrower confirms handover with the owner's code", async () => {
+  const asOwner = await sessionAs(owner);
+  const code = (await asOwner.get(`/api/loans/${loan.id}`)).json.loan
     .handover_code;
 
-  const client = await sessionAs(owner);
+  const client = await sessionAs(borrower);
   const res = await client.patch(`/api/loans/${loan.id}/handover`, { code });
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(res.json.loan.stage, "on_loan");
@@ -472,9 +472,9 @@ test("the refund endpoint exists and is admin-only while on loan", async () => {
 
   await asBorrower.post(`/api/loans/${freshId}/deposit`, { method: "wallet" });
   await asBorrower.post(`/api/loans/${freshId}/insurance`, { method: "wallet" });
-  const code = (await asBorrower.get(`/api/loans/${freshId}`)).json.loan
+  const code = (await asOwner.get(`/api/loans/${freshId}`)).json.loan
     .handover_code;
-  await asOwner.patch(`/api/loans/${freshId}/handover`, { code });
+  await asBorrower.patch(`/api/loans/${freshId}/handover`, { code });
 
   // the borrower is refused
   const refused = await asBorrower.post(

@@ -177,11 +177,11 @@ const parseId = (value, label = "id") => {
 const generateCode = () =>
   String(crypto.randomInt(0, 1000000)).padStart(6, "0");
 
-// the handover code is a sceret between app and borrower:
-// the borrower sees it until handover, nobody else ever does ( not even the owner ).
+// the handover code is a secret between app and owner:
+// the owner sees it until handover, nobody else ever does (not even the borrower).
 const present = (loan, user) => {
   const { handover_code, ...rest } = loan;
-  if (user.id === loan.borrower_id && loan.stage === "awaiting_handover") {
+  if (user.id === loan.owner_id && loan.stage === "awaiting_handover") {
     rest.handover_code = handover_code;
   }
   return rest;
@@ -478,12 +478,13 @@ const getLoan = async (id , user) => {
 const handoverLoan = async (id , user , body = {}) => {
     const loan = await load(id);
 
-    mustbeOwner(loan , user , "confirm the handover");
+    if(loan.borrower_id !== user.id)
+        throw new AppError("Only the borrower can confirm the handover", 403);
 
     if(loan.stage !== "awaiting_handover")
         throw new AppError(`This loan is already ${loan.stage.replace("_", " ")}`, 409);
 
-    // The code the borrower showed a the meetup
+    // The code the owner showed at the meetup
     const code = String(body.code || "").trim();
     if(!code || code !== loan.handover_code)
         throw new AppError("Incorrect handover code", 400);

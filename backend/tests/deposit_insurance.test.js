@@ -194,8 +194,8 @@ test("createLoan stores the deposit and the insurance on the loan", async () => 
   assert.equal(loan.charges.deposit_paid, false);
   assert.equal(loan.charges.insurance_paid, false);
   assert.equal(loan.charges.amount_due, 300);
-  // The owner NEVER receives the handover code
-  assert.equal(loan.handover_code, undefined);
+  // The owner receives the handover code to show to the borrower
+  assert.match(loan.handover_code, /^\d{6}$/);
 });
 
 test("createLoan is rejected for a second loan on the same request", async () => {
@@ -293,7 +293,7 @@ test("both sides of the loan can open the loan chat", async () => {
 test("handover with the right code starts the loan", async () => {
   const id = await loanId();
   const full = await Loan.findById(id);
-  const handed = await LoanService.handoverLoan(id, owner, {
+  const handed = await LoanService.handoverLoan(id, borrower, {
     code: full.handover_code,
   });
   assert.equal(handed.stage, "on_loan");
@@ -305,7 +305,7 @@ test("handover with the right code starts the loan", async () => {
 test("handover with a wrong code is refused", async () => {
   const loanId = await makeSecondLoan();
   await assert.rejects(
-    () => LoanService.handoverLoan(loanId, owner, { code: "000000" }),
+    () => LoanService.handoverLoan(loanId, borrower, { code: "000000" }),
     (e) => e.statusCode === 400 && /incorrect handover code/i.test(e.message),
   );
 });
@@ -342,7 +342,7 @@ test("only the owner or an admin may refund the deposit", async () => {
   await LoanService.payDeposit(loanId, borrower, { method: "wallet" });
   await LoanService.handoverLoan(
     loanId,
-    owner,
+    borrower,
     { code: (await Loan.findById(loanId)).handover_code },
   );
 

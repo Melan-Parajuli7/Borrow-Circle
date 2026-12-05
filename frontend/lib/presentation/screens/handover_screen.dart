@@ -17,8 +17,8 @@ import './deposit_insurance_screen.dart';
 
 /// Handover confirmation.
 ///
-/// - BORROWER sees the one-time 6-digit code (+ QR) and shows it to the owner.
-/// - OWNER types that code and confirms the handover.
+/// - OWNER sees the one-time 6-digit code (+ QR) and shows it to the borrower.
+/// - BORROWER scans the QR or types that code and confirms the handover.
 class HandoverScreen extends StatefulWidget {
   final int loanId;
   const HandoverScreen({super.key, required this.loanId});
@@ -134,12 +134,12 @@ class _HandoverScreenState extends State<HandoverScreen> {
     _syncPolling();
   }
 
-  /// Keeps the borrower's poll running only while the item has not changed
-  /// hands yet; the owner's screen is driven by their own taps.
+  /// Keeps the owner's poll running only while waiting for the borrower to
+  /// confirm handover; the borrower's screen is driven by their own taps.
   void _syncPolling() {
     final loan = _loan;
     final me = context.read<AuthViewModel>().user?.id;
-    final shouldPoll = loan != null && me != loan.ownerId && loan.awaitingHandover;
+    final shouldPoll = loan != null && me == loan.ownerId && loan.awaitingHandover;
     if (shouldPoll) {
       _pollTimer ??= Timer.periodic(_pollInterval, (_) => _load(refreshing: true));
     } else {
@@ -170,7 +170,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
     }
   }
 
-  /// Scans the borrower's QR code and fills the 6-digit code into the input field.
+  /// Scans the owner's QR code and fills the 6-digit code into the input field.
   Future<void> _scanQR() async {
     final scanned = await Navigator.push<String>(
       context,
@@ -344,7 +344,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
               ? 'Handover done'
               : (isOwner
                     ? 'Ready to hand it over?'
-                    : 'Ready for your next project?'),
+                    : 'Ready to receive it?'),
           style: TextStyle(
             fontSize: 30,
             fontWeight: FontWeight.w800,
@@ -356,8 +356,8 @@ class _HandoverScreenState extends State<HandoverScreen> {
           started
               ? 'This loan has already started.'
               : (isOwner
-                    ? 'Meet ${loan.borrowerName}, check the item together, then enter the code they show you.'
-                    : 'Meet ${loan.ownerName} and check the item together before confirming.'),
+                    ? 'Meet ${loan.borrowerName}, check the item together, and show this code for them to confirm.'
+                    : 'Meet ${loan.ownerName}, check the item together, then scan their QR or enter the code they show you.'),
           style: TextStyle(
             fontSize: 16,
             height: 1.4,
@@ -404,8 +404,8 @@ class _HandoverScreenState extends State<HandoverScreen> {
         if (!started) _chargesCard(loan, !isOwner),
         if (!started) const SizedBox(height: 16),
 
-        if (!started && !isOwner) _borrowerCode(loan),
-        if (!started && isOwner) _ownerCodeEntry(busy),
+        if (!started && isOwner) _ownerQrCode(loan),
+        if (!started && !isOwner) _borrowerCodeEntry(busy),
         if (started)
           const InfoBanner(
             icon: Icons.check_circle_outline,
@@ -460,10 +460,10 @@ class _HandoverScreenState extends State<HandoverScreen> {
                   ),
                 ],
               )
-            : isOwner
+            : !isOwner
             ? const SizedBox.shrink()
-            // The borrower's call to action is a re-read of the loan: it is
-            // filled with the brand teal and spins while it fetches.
+            // The owner's call to action is a re-read of the loan while waiting
+            // for the borrower to scan/confirm pickup.
             : FilledButton.icon(
                 onPressed: _refreshing ? null : () => _load(refreshing: true),
                 icon: _refreshing
@@ -653,7 +653,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
     );
   }
 
-  Widget _borrowerCode(LoanModel loan) {
+  Widget _ownerQrCode(LoanModel loan) {
     final scheme = Theme.of(context).colorScheme;
     final code = loan.handoverCode ?? '';
     final settled = !loan.hasCharges || loan.chargesSettled;
@@ -766,7 +766,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
                     const SizedBox(width: 8),
                     Text(
                       settled
-                          ? 'Waiting for ${loan.ownerName}'
+                          ? 'Waiting for ${loan.borrowerName}'
                           : 'Settle charges before pickup',
                       style: TextStyle(
                         fontSize: 13,
@@ -784,7 +784,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
         ),
         const SizedBox(height: 12),
         Text(
-          'Show this QR code or 6-digit code to ${loan.ownerName} at pickup.',
+          'Show this QR code or 6-digit code to ${loan.borrowerName} at pickup.',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 14,
@@ -796,7 +796,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
     );
   }
 
-  Widget _ownerCodeEntry(bool busy) {
+  Widget _borrowerCodeEntry(bool busy) {
     final scheme = Theme.of(context).colorScheme;
     final current = _code.text.trim();
     final activeIndex = current.length < 6 ? current.length : 5;
@@ -871,7 +871,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
                   child: Padding(
                     padding: EdgeInsets.only(top: 12),
                     child: Text(
-                      'I handed over the complete item and checked that everything is in working condition.',
+                      'I received the complete item and checked that everything is in working condition.',
                       style: TextStyle(fontSize: 14, height: 1.35),
                     ),
                   ),

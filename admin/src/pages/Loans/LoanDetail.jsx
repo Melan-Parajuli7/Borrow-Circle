@@ -83,12 +83,18 @@ export default function LoanDetail() {
           {charges && (
             <Card title="Charges">
               <div className={styles["info-list"]}>
-                <div className={styles["info-row"]}>
-                  <span className={styles["info-label"]}>Item value</span>
-                  <span className={styles["info-value"]}>
-                    {formatMoney(loan.item_value)}
-                  </span>
-                </div>
+                {/* The item value only matters until the handover is confirmed:
+                    it drives the numbers that are frozen on the loan at that
+                    moment. After handover the row is dropped, it says nothing
+                    new. */}
+                {!loan.handed_over_at && (
+                  <div className={styles["info-row"]}>
+                    <span className={styles["info-label"]}>Item value</span>
+                    <span className={styles["info-value"]}>
+                      {formatMoney(loan.item_value)}
+                    </span>
+                  </div>
+                )}
                 <div className={styles["info-row"]}>
                   <span className={styles["info-label"]}>
                     Deposit (refundable)

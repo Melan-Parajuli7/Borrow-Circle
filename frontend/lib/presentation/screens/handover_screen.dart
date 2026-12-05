@@ -225,6 +225,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
     final busy = loanViewModel.isBusy;
     final loan = _loan;
     final ready = !_loading && _error == null && loan != null;
+    final isOwner = loan != null && me == loan.ownerId;
 
     return Scaffold(
       // The header lives inside the scroll view as a pinned app bar, so it
@@ -235,7 +236,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
           Expanded(
             child: CustomScrollView(
               slivers: [
-                _header(loan),
+                _header(loan, isOwner),
                 if (_loading)
                   const SliverFillRemaining(
                     hasScrollBody: false,
@@ -253,13 +254,17 @@ class _HandoverScreenState extends State<HandoverScreen> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                      child: _content(loan, me == loan.ownerId, busy),
+                      child: _content(loan, isOwner, busy),
                     ),
                   ),
               ],
             ),
           ),
-          if (ready) _bottomBar(loan, me == loan.ownerId, busy),
+          // The bottom row only carries the "done" actions of a finished
+          // handover. While waiting, the owner's refresh sits in the code
+          // panel and the borrower's in the header, so there is a single
+          // refresh control per role instead of three.
+          if (ready && !loan!.awaitingHandover) _bottomBar(loan),
         ],
       ),
     );
@@ -267,7 +272,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
 
   /// Pinned top bar: back button + title, plus the refresh action both sides
   /// can use while the handover has not happened yet.
-  Widget _header(LoanModel? loan) {
+  Widget _header(LoanModel? loan, bool isOwner) {
     final scheme = Theme.of(context).colorScheme;
     final awaiting = loan != null && loan.awaitingHandover;
     return SliverAppBar(
@@ -309,7 +314,10 @@ class _HandoverScreenState extends State<HandoverScreen> {
                   )
                 : Icon(Icons.chat_bubble_outline, color: scheme.primary),
           ),
-        if (awaiting)
+        // The owner's refresh lives in the code panel below, where the handover
+        // code actually is; the header keeps it for the borrower, whose only
+        // other view of the loan is this bar.
+        if (awaiting && !isOwner)
           IconButton(
             tooltip: 'Refresh status',
             onPressed: _refreshing ? null : () => _load(refreshing: true),
@@ -428,70 +436,38 @@ class _HandoverScreenState extends State<HandoverScreen> {
   }
 
   /// The pinned action row under the scrolling area.
-  Widget _bottomBar(LoanModel loan, bool isOwner, bool busy) {
-    final scheme = Theme.of(context).colorScheme;
-    final started = !loan.awaitingHandover;
-
+  ///
+  /// Only the finished handover has actions here: while the loan is still
+  /// waiting, the owner's refresh lives in the code panel and the borrower's
+  /// in the header, so this row stays out of the way.
+  Widget _bottomBar(LoanModel loan) {
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-        child: started
-            ? Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _startingChat ? null : _openChat,
-                      child: _startingChat
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Message'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: PrimaryButton(
-                      text: 'Done',
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ),
-                ],
-              )
-            : !isOwner
-            ? const SizedBox.shrink()
-            // The owner's call to action is a re-read of the loan while waiting
-            // for the borrower to scan/confirm pickup.
-            : FilledButton.icon(
-                onPressed: _refreshing ? null : () => _load(refreshing: true),
-                icon: _refreshing
-                    ? SizedBox(
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _startingChat ? null : _openChat,
+                child: _startingChat
+                    ? const SizedBox(
                         height: 20,
                         width: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: scheme.onPrimaryContainer,
-                        ),
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.refresh),
-                label: const Text('Refresh status'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: scheme.primary,
-                  foregroundColor: scheme.onPrimary,
-                  disabledBackgroundColor: scheme.primaryContainer,
-                  disabledForegroundColor: scheme.onPrimaryContainer,
-                  minimumSize: const Size.fromHeight(56),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  textStyle: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                    : const Text('Message'),
               ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: PrimaryButton(
+                text: 'Done',
+                onPressed: () => Navigator.pop(context),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

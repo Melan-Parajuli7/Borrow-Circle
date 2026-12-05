@@ -565,37 +565,38 @@ class _RequestCard extends StatelessWidget {
               ],
             )
           else if (isReceived && request.isApproved)
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _openChat(context),
-                    icon: const Icon(Icons.message_outlined, size: 18),
-                    label: const Text('Message'),
-                  ),
+            _ActionGrid(
+              leftKey: const Key('request-message-button'),
+              rightKey: const Key('request-handover-button'),
+              left: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: PrimaryButton(
-                    text: request.loanId != null
-                        ? 'Open handover'
-                        : 'Start handover',
-                    icon: request.loanId != null
-                        ? Icons.qr_code_scanner
-                        : Icons.handshake_outlined,
-                    onPressed: request.loanId != null
-                        ? () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  HandoverScreen(loanId: request.loanId!),
-                            ),
-                          )
-                        : () => _startLoan(context),
-                  ),
+                onPressed: () => _openChat(context),
+                icon: const Icon(Icons.message_outlined, size: 18),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('Message', maxLines: 1, softWrap: false),
                 ),
-              ],
+              ),
+              right: PrimaryButton(
+                text: request.loanId != null
+                    ? 'Open handover'
+                    : 'Start handover',
+                icon: request.loanId != null
+                    ? Icons.qr_code_scanner
+                    : Icons.handshake_outlined,
+                onPressed: request.loanId != null
+                    ? () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              HandoverScreen(loanId: request.loanId!),
+                        ),
+                      )
+                    : () => _startLoan(context),
+              ),
             )
           else if (!isReceived && request.isPending)
             Row(
@@ -649,6 +650,49 @@ class _RequestCard extends StatelessWidget {
                   : 'This request was cancelled.',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Two actions side by side, split down the middle.
+///
+/// The card holds several actions that come in pairs, and a `Row` with flex
+/// values gives each pair a different width. Both slots are the same size
+/// here, with one consistent gap, so a short label ("Message") and a long one
+/// ("Open handover") line up as a two-column grid instead of two oddly sized
+/// buttons.
+class _ActionGrid extends StatelessWidget {
+  const _ActionGrid({
+    required this.left,
+    required this.right,
+    this.leftKey,
+    this.rightKey,
+  });
+
+  /// Left-hand action (usually the quiet one).
+  final Widget left;
+
+  /// Right-hand action (usually the primary one).
+  final Widget right;
+
+  /// Optional test keys, one per slot.
+  final Key? leftKey;
+  final Key? rightKey;
+
+  /// Space between the two slots, matching the card's inner rhythm.
+  static const double _gap = 12;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 56,
+      child: Row(
+        children: [
+          Expanded(child: KeyedSubtree(key: leftKey, child: left)),
+          const SizedBox(width: _gap),
+          Expanded(child: KeyedSubtree(key: rightKey, child: right)),
         ],
       ),
     );

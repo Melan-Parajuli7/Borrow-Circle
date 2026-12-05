@@ -8,9 +8,9 @@ The repository contains **three systems** that work together:
 
 | # | System | Folder | Technology | Runs on |
 |---|--------|--------|------------|---------|
-| 1 | **Mobile App (Frontend)** | `frontend/` | Flutter (Dart) | Android emulator / device |
-| 2 | **Backend API** | `backend/` | Node.js + Express + PostgreSQL | `http://localhost:3000` |
-| 3 | **Admin Dashboard** | `admin/` | React 19 + Vite | `http://localhost:5173` |
+| 1 | **Mobile App (Frontend)** | `frontend/` | Flutter (Dart) | Android emulator / device (connects to Cloudflare Worker API) |
+| 2 | **Backend API** | `backend/` | Cloudflare Workers + D1 (`src/worker.js`) / Node.js + Express + PostgreSQL (`server.js`) | `https://borrow-circle-backend.cpnnabingovnp.workers.dev` (`http://localhost:3000` local) |
+| 3 | **Admin Dashboard** | `admin/` | React 19 + Vite (hosted via Cloudflare Workers Static Assets) | `https://borrow-circle-admin.cpnnabingovnp.workers.dev` (`http://localhost:5173` local) |
 
 ---
 
@@ -20,28 +20,31 @@ The repository contains **three systems** that work together:
 Students frequently need an item for only a few days but do not want to buy it. Today they rely on WhatsApp groups or personal contacts, which offer **no tracking, no accountability, and no record** of who has what, when it is due, or whether it came back.
 
 ### The Solution
-BorrowCircle provides a complete lending workflow with proof-of-handover:
+BorrowCircle provides a complete lending workflow with proof-of-handover, pricing, receipts, and scoped messaging:
 
 - **Peer-to-Peer lending** (student → student)
 - **Peer-to-Group lending** (e.g. IoT Club, Robotics Club — items owned by a club)
-- **Full loan workflow:** `Request → Approve → Handover → Return → Review`
-- **Secure handover** with a one-time code / QR code
-- **Dashboards** for active loans, overdue items, and requests
+- **Full loan workflow:** `Request → Approve → Charges (Deposit / Rent / Insurance) → Handover (QR / OTP) → Return → PDF Receipt & Review`
+- **Secure handover** with a one-time 6-digit code / QR code scanner
+- **Dashboards** for active loans, overdue items, requests, tasks, and calendar dates
 
 ### Key Features
 
 - Registration & login restricted to allowed college email domains
-- List items (personal or group-owned) with photos
-- Search and filter available items by keyword / category / condition
-- Send borrow requests for specific date ranges
+- List items (personal or group-owned) with photos and pricing (`item_value`, `deposit_amount`, `per_day_charge`, `insurance_amount`, `insurance_type`)
+- Search, save favourites, and filter available items by keyword / category / condition
+- View owner profiles and borrower/lender ratings
+- Send borrow requests for specific date ranges with upfront charge quotes
 - Approve / reject requests (owner-side, plus admin override)
-- QR code or one-time code for handover confirmation
-- Return confirmation and overdue detection
+- Deposit, rental, and insurance payment tracking & deposit refunds on return
+- QR code or one-time code for handover confirmation (`mobile_scanner` + `qr_flutter`)
+- Return confirmation, overdue detection, and downloadable **return PDF receipts** (available at review time and anytime in loan history)
 - Reviews and star ratings after completed loans
-- Active loans dashboard, "My Requests", "My Listings"
-- In-app chat for loan coordination and admin support
-- Camera / fingerprint login, calendar view of loan dates, notifications
-- Admin dashboard for users, items, requests, loans, reviews, and support chats
+- In-app chat with local timezone timestamps:
+  - **User ↔ Admin support chats** open anytime (auto-created for newly registered users and directly launchable from the Admin dashboard)
+  - **User ↔ User chats** allowed only during active borrow/request windows (`pending`/`approved` request or `active`/`overdue` unreturned loan)
+- Biometric / fingerprint login, calendar view of loan dates, notifications, map pickup spot, and legal info screens
+- Admin dashboard for users, items, requests, loans, reviews moderation, and support chats
 
 ---
 
@@ -54,94 +57,96 @@ The student-facing mobile application, built with **Flutter** and organised with
 **Architecture:**
 
 ```
-View (Screen) → ViewModel (ChangeNotifier) → Repository → ApiClient → Express API
+View (Screen) → ViewModel (ChangeNotifier) → Repository → ApiClient → REST API (Cloudflare Worker / Express)
 ```
 
-- `lib/main.dart` — composition root: builds the object graph (ApiClient, repositories, ViewModels) and runs the app
-- `lib/app.dart` — `MaterialApp`, theme, named routes
-- `lib/core/` — constants (API base URL, colors), `api_client.dart` (HTTP + token refresh), `app_exception.dart`
-- `lib/data/` — models and repository implementations for every feature
-- `lib/presentation/` — screens, viewmodels, widgets, theme, routes, utils
+- `lib/main.dart` — composition root: builds the object graph (`ApiClient`, repositories, ViewModels) and runs the app
+- `lib/app.dart` — `MaterialApp`, light/dark theme, named routes
+- `lib/core/` — constants (API base URL, Google Maps key, colors), `api_client.dart` (HTTP + token refresh), `app_exception.dart`
+- `lib/data/` — models and repository/service implementations (`auth`, `item`, `request`, `loan`, `review`, `chat`, `group`)
+- `lib/presentation/` — screens, viewmodels, widgets, theme, routes, utils (`Fmt`, validators, PDF/receipt generator)
 
-**Main screens:** splash, welcome/auth, home item feed, all items, item details, make request, add item, handover (QR display), QR scanner, return item, review, requests, loans, my listings, groups, chat, conversation list, notifications, calendar, tasks, map, profile, account.
+**Main screens:** splash, welcome/auth, home item feed, all items, saved items, item details, owner profile, make request, add item, deposit & insurance, handover (QR + 6-digit code), QR scanner, return item, review + PDF receipt, reviews list, requests, loans, my listings, groups (choose / join / manage), chat, loan chat, conversation list, contact admin, notifications, calendar, tasks, map, profile, account, legal.
 
-**Main packages** (from `pubspec.yaml`): `http`, `provider`, `shared_preferences`, `image_picker`, `qr_flutter`, `mobile_scanner`, `table_calendar`, `add_2_calendar`, `google_maps_flutter`, `local_auth`, `intl`.
+**Main packages** (from `pubspec.yaml`): `http`, `provider`, `shared_preferences`, `image_picker`, `qr_flutter`, `mobile_scanner`, `permission_handler`, `intl`, `local_auth`, `table_calendar`, `add_2_calendar`, `google_maps_flutter`.
 
-**How it talks to the backend:** every network call goes through `lib/core/network/api_client.dart`, which attaches the JWT, transparently refreshes an expired token on `401`, and maps HTTP errors to typed exceptions. The server address is a single constant:
+**How it talks to the backend:** every network call goes through `lib/core/network/api_client.dart`, which attaches the JWT `Authorization: Bearer <token>`, transparently refreshes an expired token on `401 TOKEN_EXPIRED`, and maps HTTP errors to typed exceptions. The server address is a single constant:
 
 ```dart
 // lib/core/constants/app_constants.dart
-static const String baseUrl = 'http://10.0.2.2:5000';
+static const String baseUrl = "https://borrow-circle-backend.cpnnabingovnp.workers.dev";
 ```
 
 | Target | Value to use |
 |--------|--------------|
-| Android emulator | `http://10.0.2.2:5000` (default — `10.0.2.2` = host machine's `localhost`) |
-| iOS simulator | `http://localhost:5000` |
-| Physical device | Your computer's LAN IP, e.g. `http://192.168.x.x:5000` |
-
-> **Note:** the app expects port **5000**, while the backend's default is **3000** (see `backend/.env`). Align them — either set `PORT=5000` in `backend/.env` or change `baseUrl` to port `3000` — before running the app.
+| Deployed Cloudflare API (default) | `https://borrow-circle-backend.cpnnabingovnp.workers.dev` |
+| Local Android emulator | `http://10.0.2.2:3000` (`10.0.2.2` = host machine's `localhost`) |
+| Local iOS simulator | `http://localhost:3000` |
+| Physical device (local backend) | Your computer's LAN IP, e.g. `http://192.168.x.x:3000` |
 
 ---
 
-### 2.2 Backend — Node.js / Express REST API (`backend/`)
+### 2.2 Backend — Cloudflare Worker & Node.js / Express REST API (`backend/`)
 
-The single source of truth for all data, exposed as a REST API. Plain **Express 5** with **raw parameterized SQL** executed against PostgreSQL through the `pg` connection pool.
+The single source of truth for all data, exposed as a REST API with two parity runtimes sharing the same routes and response shapes:
+
+1. **Production (Cloudflare Workers + D1):** `backend/src/worker.js` using Cloudflare D1 (`borrow-circle-db` via `backend/schema.sql` and `backend/wrangler.toml`), deployed at `https://borrow-circle-backend.cpnnabingovnp.workers.dev`.
+2. **Local Dev (Express 5 + PostgreSQL):** `backend/server.js` + `backend/src/app.js` executing parameterized queries against PostgreSQL via `pg`.
 
 **Folder layout of `backend/src/`:**
 
-| Folder | Responsibility |
-|--------|----------------|
+| File / Folder | Responsibility |
+|---------------|----------------|
+| `worker.js` | Cloudflare Worker router & D1 queries mirroring the Express API |
+| `app.js` | Express app setup: middleware, CORS, route mounting |
 | `config/` | `config.js` (env access), `db.config.js` (PostgreSQL pool), `multer.config.js` (image uploads), `tokenConfig.js` (token expiry) |
 | `routes/` | URL definitions per resource, mounted under `/api/*` in `app.js` |
 | `controllers/` | HTTP layer: read `req`, call services, send JSON responses |
-| `services/` | business logic and validation |
-| `models/` | all SQL queries (`pool.query`) — the only files that touch the database |
+| `services/` | business logic, charge calculations, and validation |
+| `models/` | all SQL queries (`pool.query`) — the only Express files that touch PostgreSQL |
 | `middlewares/` | `auth.middleware.js` (`protect`, `restrictTo`), `error.middleware.js` |
-| `utils/` | `appError.js` (typed HTTP errors), `emailValidator.js` (domain allow-list) |
+| `utils/` | `appError.js` (typed HTTP errors), `emailValidator.js` (domain allow-list), `pricing.js` |
 
-**API surface** (mounted in `src/app.js`):
+**API surface:**
 
 | Base path | What it covers |
 |-----------|----------------|
-| `/api/users` | register, login, logout, logout-all, refresh, `me` (get/update profile + avatar), change password |
-| `/api/items` | list/search/filter items, `my` listings, get one, create/update/delete (image upload) |
-| `/api/requests` | create request, `my` requests, `incoming` requests, get one, approve / reject / cancel |
-| `/api/loans` | create loan from an approved request, `borrowing`, `lending`, get one, handover, return |
-| `/api/reviews` | create review, `received`, `given`, reviews of a user, reviews of a loan |
-| `/api/chats` | conversations: list `my`, start admin/loan conversation, get/send messages, mark read |
-| `/api/admin` | admin-only: dashboard stats, users (list/detail/role/delete), items, requests (approve/reject), loans, reviews, support chats |
-| `/health` | unauthenticated health check |
+| `/api/users` | register (auto-creates admin support chat), login, logout, logout-all, refresh, `me` (get/update profile + avatar), change password |
+| `/api/items` | list/search/filter items, `my` listings, get one, create/update/delete (image upload + pricing fields) |
+| `/api/requests` | create request, `my` requests, `incoming` requests, get one, charge quote (`/:id/charges`), approve / reject / cancel |
+| `/api/loans` | create loan from approved request, `borrowing`, `lending`, get one, `/:id/charges`, `/:id/deposit`, `/:id/insurance`, `/:id/rental`, `/:id/refund-deposit`, handover, return |
+| `/api/reviews` | create review, `received`, `given`, `/:id`, reviews of a user (`/user/:id`), reviews of a loan (`/loan/:id`) |
+| `/api/chats` | `my` conversations (`can_send`, `type`), start admin/loan/user conversation, get/send messages (borrow-gated for user↔user, always open for admin↔user), mark read |
+| `/api/admin` | admin-only: dashboard stats, users (list/detail/role/delete), items, requests (approve/reject), loans, reviews (list/detail/delete), support chats (`GET` & `POST /support-chats`, messages `GET`/`POST`) |
+| `/api/health` / `/health` | unauthenticated health check |
 
 **Cross-cutting behaviour:**
 
-- **Auth:** JWT access token (15 min) + refresh token (7 days). The access token is sent as an httpOnly cookie and is also accepted as `Authorization: Bearer <token>` (needed by the mobile app). Refresh tokens are stored **hashed** in the `refresh_tokens` table and can be revoked individually or per user.
-- **Email rules:** registration is limited to the domains in `ALLOWED_EMAIL_DOMAINS` (`patancollege.edu.np`, `study.beds.ac.uk`); exact-domain matching blocks look-alikes.
-- **Email sending:** Nodemailer with Gmail OAuth2 credentials from `.env` (verification / notification mails).
-- **Uploads:** Multer disk storage into `backend/uploads/profile_pics/` and `backend/uploads/items_images/`, images only (jpg/png/gif/webp), 5 MB max per file, served statically at `/uploads/...`.
-- **CORS:** allows the admin dev server (`localhost:5173`, `localhost:4173`) with credentials so the auth cookies travel with requests.
-- **Logging:** `morgan` request logging. Errors funnel through a central error middleware returning `{ success: false, message }`.
+- **Auth:** JWT access token (15 min) + refresh token (7 days). Returned both as `httpOnly` cookies (`SameSite=None; Secure` over HTTPS) and in JSON (`access_token`, `refresh_token`), and accepted via cookies or `Authorization: Bearer <token>` (plus body `refresh_token` fallback on `/refresh` and `/logout`). Refresh tokens are stored hashed in `refresh_tokens`.
+- **Timestamps:** D1 SQLite `datetime('now')` values in chats are normalized via `toUtcIso` with explicit UTC `Z` suffixes so admin and mobile clients convert accurately to local time.
+- **Email rules:** registration checks `ALLOWED_EMAIL_DOMAINS` (`patancollege.edu.np`, `study.beds.ac.uk`, plus standard email validation on the Worker).
+- **Uploads:** Express stores uploads locally under `backend/uploads/`; CORS reflects request origin with `Access-Control-Allow-Credentials: true` on the Worker.
 
 ---
 
 ### 2.3 Admin Dashboard — React Web App (`admin/`)
 
-A browser dashboard for the team/moderators to oversee the whole platform. Built with **React 19 + Vite + React Router 7**, plain CSS with CSS variables (primary teal `#0F766E`), and `axios` configured `withCredentials` so the JWT cookies are sent automatically.
+A browser dashboard for platform admins/moderators, built with **React 19 + Vite 8 + React Router 7**, CSS variables (primary teal `#0F766E`, dark/light theme support, safe-area insets), and `axios`. Deployed on Cloudflare Workers Static Assets at `https://borrow-circle-admin.cpnnabingovnp.workers.dev` via `admin/wrangler.toml` and `admin/.env.production`.
 
-**Auth model:** login at `/login` sets the httpOnly cookies via the API; an axios interceptor calls `/api/users/refresh` once on a `401 TOKEN_EXPIRED` and retries; failure falls back to the login screen. Only accounts whose `users.role = 'admin'` can pass the `restrictTo('admin')` guard on every `/api/admin/*` route — regular users see an "Admins only" screen.
+**Auth model:** `POST /api/users/login` authenticates via cookies **and** stores `access_token` / `refresh_token` in `localStorage` (`Authorization: Bearer <token>`), ensuring cross-origin Workers deployments (`borrow-circle-admin` ↔ `borrow-circle-backend`) remain signed in even if third-party cookies are blocked. An axios interceptor refreshes expired tokens once on `401 TOKEN_EXPIRED`. Only accounts with `role = 'admin'` can access `/api/admin/*`.
 
 **Pages:**
 
 | Route | What it does |
 |-------|--------------|
-| `/login` | Email + password sign-in (cookies) |
-| `/dashboard` | Platform counters + newest users / items / requests / loans |
-| `/users`, `/users/:id` | All accounts: search, role filter; change role, delete (blocked with loan history), view owned items |
+| `/login` | Email + password sign-in |
+| `/dashboard` | Platform counters + newest users / items / requests / loans / support chats |
+| `/users`, `/users/:id` | All accounts: search, role filter; change role, delete (blocked with loan history), view owned items, **open/start support chat** |
 | `/items`, `/items/:id` | All listings: search, category / condition / availability filters, delete |
 | `/requests`, `/requests/:id` | All requests: status filter, **approve / reject** (admin override) |
-| `/loans`, `/loans/:id` | All loans: stage / status filters; full record incl. handover code |
-| `/reviews`, `/reviews/:id` | All reviews: rating filter, **delete** for moderation |
-| `/support-chats`, `/support-chats/:id` | Conversations between users and admins only (private user-to-user chats are never listed) |
+| `/loans`, `/loans/:id` | All loans: stage / status filters, deposit/rental/insurance breakdown, handover code visibility |
+| `/reviews`, `/reviews/:id` | All reviews: rating filter, detail view, **delete** for moderation |
+| `/support-chats`, `/support-chats/:id` | Conversations between users and admins only, with reply composer and local timestamps |
 
 ---
 
@@ -150,14 +155,16 @@ A browser dashboard for the team/moderators to oversee the whole platform. Built
 | Layer | Technology |
 |-------|------------|
 | Mobile app | Flutter (Dart SDK ^3.13.4), Provider (MVVM) |
-| Backend API | Node.js, Express 5 |
-| Database | PostgreSQL (via `pg` connection pool) |
-| Auth | JWT (httpOnly cookies) + bcrypt password hashing + refresh-token rotation |
+| Cloud Backend & Hosting | Cloudflare Workers (`wrangler`), Workers Static Assets |
+| Cloud Database | Cloudflare D1 (SQLite) |
+| Local Backend API | Node.js, Express 5 |
+| Local Database | PostgreSQL (via `pg` connection pool) |
+| Auth | JWT (`httpOnly` cookies + `Bearer` tokens) + refresh-token rotation |
 | Admin panel | React 19, Vite 8, React Router 7, axios |
-| File storage | Local disk (`backend/uploads/`) via Multer |
-| Email | Nodemailer (Gmail OAuth2) |
+| File storage | Local disk (`backend/uploads/`) via Multer (Express) |
+| Email | Nodemailer (Gmail OAuth2, Express) |
 | Design | Figma |
-| Testing | Postman + manual testing |
+| Testing | Node test runner (`backend/tests/`), Flutter widget/unit tests (`frontend/test/`), Vite/oxlint (`admin/`) |
 
 ---
 
@@ -167,9 +174,10 @@ A browser dashboard for the team/moderators to oversee the whole platform. Built
 
 | Component | Requirement |
 |-----------|-------------|
-| **Node.js** | 18 LTS or newer (backend + admin) |
+| **Node.js** | 18 LTS or newer (backend, admin, Wrangler CLI) |
 | **npm** | 9+ (bundled with Node.js) |
-| **PostgreSQL** | 14 or newer, running locally (or reachable over the network) |
+| **Wrangler CLI** | `npx wrangler` (for Cloudflare Workers & D1 deployments) |
+| **PostgreSQL** | 14 or newer (only needed when running the local Express backend) |
 | **Flutter SDK** | 3.13+ / Dart ^3.13.4 (mobile app) |
 | **Android Studio** (or VS Code + Flutter extension) | for emulator/device builds |
 | **Git** | to clone the repository |
@@ -178,110 +186,91 @@ A browser dashboard for the team/moderators to oversee the whole platform. Built
 
 - 8 GB RAM (16 GB recommended — Android emulator + Node + browser)
 - ~10 GB free disk space (SDKs, `node_modules`, build outputs)
-- Internet access for `npm install` / `flutter pub get`
+- Internet access for `npm install`, `flutter pub get`, and Cloudflare deploys
 
-### Ports that must be free
+### Ports (local development)
 
 | Port | Used by |
 |------|---------|
-| `3000` | Backend API (configurable via `PORT` in `backend/.env`) |
-| `5173` | Admin dashboard (Vite dev server; `4173` for `vite preview`) |
-| `5432` | PostgreSQL |
-| `5000` | Port the Flutter app is configured to call (`app_constants.dart`) — keep the API and this value in sync |
+| `3000` | Local Express Backend API (`PORT` in `backend/.env`) |
+| `5173` | Local Admin dashboard (Vite dev server; `4173` for `vite preview`) |
+| `5432` | Local PostgreSQL |
 
 ---
 
-## 5. How to Install
+## 5. How to Install & Deploy
 
 ### Step 0 — Clone the repository
 
 ```bash
-git clone <repository-url>
-cd BorrowCircle
+git clone https://github.com/Melan-Parajuli7/Borrow-Circle.git
+cd Borrow-Circle
 ```
 
-### Step 1 — Database (PostgreSQL)
+### Step 1 — Database (Cloudflare D1 or Local PostgreSQL)
 
-1. Install PostgreSQL 14+ and make sure the service is running on port `5432`.
-2. Create the database (any name, e.g. `BorrowCircle`):
-
-```sql
-CREATE DATABASE "BorrowCircle";
+#### Option A — Cloudflare D1 (Production)
+```bash
+cd backend
+npx wrangler d1 execute borrow-circle-db --remote --file=schema.sql
 ```
 
-3. Create `backend/.env` (copy the existing one and adjust if needed):
+#### Option B — Local PostgreSQL
+1. Install PostgreSQL 14+ and ensure the service is running on port `5432`.
+2. Create the database (e.g. `BorrowCircle`) and configure `backend/.env`:
 
 ```env
-# Server
 PORT=3000
 NODE_ENV=development
-
-# Database
 DB_HOST=localhost
 DB_USER=postgres
 DB_PORT=5432
 DB_PASSWORD=<your-postgres-password>
 DB_NAME=BorrowCircle
-
-# Allowed college email domains (comma separated)
 ALLOWED_EMAIL_DOMAINS=patancollege.edu.np,study.beds.ac.uk
-
-# JWT secrets (two DIFFERENT random values)
 JWT_ACCESS_SECRET=<random-64-char-string>
 JWT_REFRESH_SECRET=<another-random-64-char-string>
-
-# Nodemailer (Gmail OAuth2) settings
-CLIENT_ID=<google-oauth-client-id>
-CLIENT_SCERET=<google-oauth-client-secret>
-REFRESH_TOKEN=<google-oauth-refresh-token>
-EMAIL_USER=<gmail-address>
 ```
 
-> **Security:** `.env` currently in the repo contains real credentials. Rotate the JWT secrets, database password, and Gmail OAuth values before any public deployment, and make sure `.env` stays out of commits (it is listed in `backend/.gitignore`).
-
-### Step 2 — Backend API
+3. Run all SQL migrations:
 
 ```bash
 cd backend
 npm install
-npm start          # nodemon server.js — starts on http://localhost:3000
+npm run migrate    # runs add_chat_system.sql & add_loan_deposit_insurance.sql
+npm start          # starts Express on http://localhost:3000
 ```
 
-The server connects to PostgreSQL **before** it starts listening (`server.js` awaits `connectDB()`), and exits with an error if the database is unreachable — so you will know immediately if the connection settings are wrong.
+> **Security:** Keep secrets out of commits (never commit `.env`).
 
-Apply the chat-system migration (adds the `role` column, `conversations` and `messages` tables; idempotent — safe to re-run):
+### Step 2 — Deploy Backend to Cloudflare Workers
 
 ```bash
-node migrations/run.js migrations/add_chat_system.sql
+cd backend
+npx wrangler deploy
 ```
 
-Apply the deposit & insurance migration (adds `items.item_value` and the
-`loans` money/payment columns; also idempotent):
+Live API: `https://borrow-circle-backend.cpnnabingovnp.workers.dev` (verify with `/api/health`).
 
-```bash
-node migrations/run.js migrations/add_loan_deposit_insurance.sql
-```
-
-Or run both at once: `npm run migrate`.
-
-Verify: open `http://localhost:3000/health` — you should see `{"status":"ok", ...}`.
-
-Run the test suite (real services against the real database):
-
-```bash
-npm test
-```
-
-### Step 3 — Admin Dashboard
+### Step 3 — Admin Dashboard (Local & Cloudflare Deploy)
 
 ```bash
 cd admin
 npm install
-cp .env.example .env       # defaults: VITE_API_URL=http://localhost:3000/api
-npm run dev                # http://localhost:5173
+npm run dev        # local dev on http://localhost:5173 (copy .env.example -> .env)
 ```
 
-Promote yourself (or any account) to admin once the backend is running:
+For production on Cloudflare Workers Static Assets (configured in `admin/.env.production` and `admin/wrangler.toml`):
+
+```bash
+cd admin
+npm run build      # bundles with VITE_API_URL=https://borrow-circle-backend.cpnnabingovnp.workers.dev/api
+npx wrangler deploy
+```
+
+Live Admin Dashboard: `https://borrow-circle-admin.cpnnabingovnp.workers.dev`.
+
+Promote an admin user in D1 (or Postgres):
 
 ```sql
 UPDATE users SET role = 'admin' WHERE id = <your user id>;
@@ -295,162 +284,127 @@ flutter pub get
 flutter run                # pick an Android emulator / connected device
 ```
 
-Set the correct host in `frontend/lib/core/constants/app_constants.dart` before running:
+Run tests and static checks:
 
-```dart
-static const String baseUrl = 'http://10.0.2.2:3000'; // Android emulator
-// iOS simulator: http://localhost:5000
-// Physical device: http://<your-LAN-ip>:5000
+```bash
+dart analyze frontend/lib frontend/test
+cd frontend && flutter test --no-pub
 ```
-
-Remember to keep the port aligned with the backend's `PORT` (default `3000`) — either change this constant or set `PORT=5000` in `backend/.env`.
-
-### Install in one glance
-
-| System | Commands |
-|--------|----------|
-| Backend | `cd backend && npm install && npm start` |
-| Admin | `cd admin && npm install && npm run dev` |
-| Mobile | `cd frontend && flutter pub get && flutter run` |
 
 ---
 
 ## 6. Folder Structure
 
 ```
-BorrowCircle/
-├── README.md                     ← this file (main project documentation)
-├── backend/                      ← SYSTEM 2: Node.js / Express REST API
+Borrow-Circle-IntialMain/
+├── README.md                              ← main project documentation
+├── IMPLEMENTATION_SUMMARY.md              ← deposit/insurance, chat, QR notes
+├── backend/                               ← SYSTEM 2: Cloudflare Worker + Express API
+│   ├── schema.sql                         # Cloudflare D1 SQLite schema + indexes
+│   ├── seed.sql, seed2.sql                # D1 seed data
+│   ├── wrangler.toml                      # Cloudflare Worker + D1 binding (borrow-circle-db)
 │   ├── migrations/
-│   │   ├── add_chat_system.sql   # idempotent SQL migration (roles, chats)
-│   │   └── run.js                # migration runner: node migrations/run.js <file>
+│   │   ├── add_chat_system.sql            # roles, conversations (request_id, admin index), messages
+│   │   ├── add_lister_pricing.sql         # lister pricing fields
+│   │   ├── add_loan_deposit_insurance.sql # deposit/rental/insurance payment columns
+│   │   └── run.js                         # Postgres migration runner
 │   ├── src/
-│   │   ├── app.js                # Express app: middleware, CORS, route mounting
-│   │   ├── config/
-│   │   │   ├── config.js         # central access to every env variable
-│   │   │   ├── db.config.js      # PostgreSQL connection pool + connectDB()
-│   │   │   ├── multer.config.js  # image upload storage & limits
-│   │   │   └── tokenConfig.js    # access/refresh token expiry values
-│   │   ├── controllers/          # user, item, borrowRequests, loan, review, chat, admin
-│   │   ├── middlewares/          # auth (protect, restrictTo), error handler
-│   │   ├── models/               # all SQL queries per table
-│   │   ├── routes/               # route definitions mounted under /api
-│   │   ├── services/             # business logic
-│   │   └── utils/                # AppError, email validation
-│   ├── uploads/                  # user-uploaded images (profile_pics, items_images)
-│   ├── .env                      # environment variables (NOT for sharing)
+│   │   ├── worker.js                      # Cloudflare Worker router & D1 handlers
+│   │   ├── app.js                         # Express app: middleware, CORS, route mounting
+│   │   ├── config/                        # config.js, db.config.js, multer.config.js, tokenConfig.js
+│   │   ├── controllers/                   # user, item, borrowRequests, loan, review, chat, admin
+│   │   ├── middlewares/                   # auth (protect, restrictTo), error handler
+│   │   ├── models/                        # SQL queries per resource (PostgreSQL)
+│   │   ├── routes/                        # Express routes mounted under /api
+│   │   ├── services/                      # business logic
+│   │   └── utils/                         # AppError, email validation, pricing
+│   ├── scripts/                           # cleanup helper scripts
+│   ├── tests/                             # Node API / unit / E2E test suites
+│   ├── uploads/                           # user-uploaded images (Express)
 │   ├── package.json
-│   └── server.js                 # entry point: connect DB → listen on PORT
+│   └── server.js                          # local Express entry point
 │
-├── frontend/                     ← SYSTEM 1: Flutter mobile app (MVVM)
+├── frontend/                              ← SYSTEM 1: Flutter mobile app (MVVM)
 │   ├── lib/
-│   │   ├── main.dart             # entry point: dependency injection + runApp
-│   │   ├── app.dart              # MaterialApp, theme, named routes
+│   │   ├── main.dart                      # dependency injection + runApp
+│   │   ├── app.dart                       # MaterialApp, theme, named routes
 │   │   ├── core/
-│   │   │   ├── constants/        # app_constants (base URL), colors, static data
-│   │   │   └── network/          # api_client.dart, app_exception.dart
+│   │   │   ├── constants/                 # app_constants.dart (Cloudflare Worker URL), colors
+│   │   │   └── network/                   # api_client.dart, app_exception.dart
 │   │   ├── data/
-│   │   │   ├── models/           # item, loan, request, review, user, chat...
-│   │   │   ├── repositories/     # feature repositories (API implementations)
-│   │   │   └── services/         # chat service
+│   │   │   ├── models/                    # user, item, request, loan, charges, review, chat...
+│   │   │   ├── repositories/              # API repository implementations
+│   │   │   └── services/                  # chat_service.dart
 │   │   └── presentation/
-│   │       ├── routes/           # app_routes.dart
-│   │       ├── screens/          # all app screens (home, loans, chat, QR...)
-│   │       ├── viewmodels/       # ChangeNotifier state holders per feature
-│   │       ├── widgets/          # reusable UI components
-│   │       ├── theme/            # app_theme.dart
-│   │       └── utils/            # validators, formatting, receipts
-│   ├── assets/                   # images & app icon
-│   ├── test/
-│   ├── pubspec.yaml              # Flutter dependencies
-│   ├── API_DOCS.md               # REST API reference
-│   ├── INTEGRATION.md            # how the app connects to the backend
-│   └── README.md                 # frontend-specific docs
+│   │       ├── routes/                    # app_routes.dart
+│   │       ├── screens/                   # home, items, saved, owner profile, deposit/insurance,
+│   │       │                              # handover, qr_scanner, return, review, requests, loans,
+│   │       │                              # groups, chat, loan_chat, contact_admin, calendar, map...
+│   │       ├── viewmodels/                # ChangeNotifier state holders per feature
+│   │       ├── widgets/                   # reusable UI components & bubbles
+│   │       ├── theme/                     # app_theme.dart (light & dark)
+│   │       └── utils/                     # validators, format.dart (UTC parsing), PDF receipts
+│   ├── assets/                            # images & app icon
+│   ├── test/                              # Flutter unit & widget tests (109 tests)
+│   ├── pubspec.yaml                       # Flutter dependencies
+│   ├── API_DOCS.md                        # REST API reference
+│   ├── INTEGRATION.md                     # backend integration notes
+│   └── README.md                          # frontend-specific docs
 │
-├── admin/                        ← SYSTEM 3: React admin dashboard
+├── admin/                                 ← SYSTEM 3: React admin dashboard
 │   ├── src/
-│   │   ├── api/                  # axios instance + endpoint modules (users, items...)
-│   │   ├── components/
-│   │   │   ├── layout/           # AdminLayout, ProtectedRoute
-│   │   │   ├── ui/               # Button, Card, Table, Modal, Badge...
-│   │   │   └── forms/            # UserRoleForm
-│   │   ├── contexts/             # AuthContext
-│   │   ├── hooks/                # useApi, useAuth, usePagination
-│   │   ├── pages/                # Dashboard, Users, Items, Requests, Loans,
-│   │   │                          # Reviews, SupportChats, Login
-│   │   ├── styles/               # CSS variables + globals
-│   │   ├── utils/                # helpers, formatting
+│   │   ├── api/                           # axios.js (cookies + Bearer tokens) & resource APIs
+│   │   ├── components/                    # layout/, ui/, forms/
+│   │   ├── contexts/                      # AuthContext
+│   │   ├── hooks/                         # useApi, useAuth, usePagination
+│   │   ├── pages/                         # Dashboard, Login, Users, Items, Requests,
+│   │   │                                  # Loans, Reviews, SupportChats
+│   │   ├── styles/                        # CSS variables + globals + pages CSS
+│   │   ├── utils/                         # format.js (UTC date formatting), helpers
 │   │   ├── App.jsx, main.jsx, routes.jsx
 │   ├── public/
-│   ├── .env.example              # VITE_API_URL, VITE_APP_NAME
+│   ├── .env.example                       # local dev template (VITE_API_URL)
+│   ├── .env.production                    # production Worker API URL
+│   ├── wrangler.toml                      # Cloudflare Workers Static Assets config
 │   ├── package.json
 │   └── vite.config.js
 │
-└── .git/ , .kilo/                # tooling folders
+└── .git/ , .kilo/                         # tooling folders
 ```
 
 ---
 
 ## 7. Database Connection
 
-### How the backend connects
+### Cloudflare D1 (Production)
 
-All database access is centralised in **`backend/src/config/db.config.js`**. It creates one `pg` `Pool` from environment variables and exports it; every model file imports that pool and runs parameterized queries (`pool.query(sql, values)`), so there is exactly one place where credentials and connection settings live.
+The Cloudflare Worker (`backend/src/worker.js`) binds directly to Cloudflare D1 via `env.DB` as declared in `backend/wrangler.toml`:
 
-```js
-const pool = new Pool({
-    host:     process.env.DB_HOST,
-    user:     process.env.DB_USER,
-    port:     process.env.DB_PORT,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-});
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "borrow-circle-db"
+database_id = "7c3d05c6-503f-48c6-b15d-9e9e94d61abb"
 ```
 
-`server.js` calls `connectDB()` **before** `app.listen(...)`:
+Every query uses `.prepare(...).bind(...)` parameterized bindings against SQLite.
 
-1. It borrows a client from the pool and runs a trivial connection test.
-2. On success it logs `Connected to Database <DB_NAME>` and the HTTP server starts.
-3. On failure it logs the error and **exits the process** (`process.exit(1)`) — the API never runs in a "half-connected" state.
+### Local PostgreSQL (`backend/src/config/db.config.js`)
 
-Because it is a *pool*, concurrent requests reuse a small set of connections instead of opening one per request.
-
-### Environment variables used for the connection
-
-| Variable | Purpose | Example |
-|----------|---------|---------|
-| `DB_HOST` | PostgreSQL host | `localhost` |
-| `DB_PORT` | PostgreSQL port | `5432` |
-| `DB_USER` | Database user | `postgres` |
-| `DB_PASSWORD` | User's password | `••••••` |
-| `DB_NAME` | Database name | `BorrowCircle` |
-
-These are read once in `src/config/config.js` and also used directly in `db.config.js`.
+For local Express development, `db.config.js` exports a `pg` `Pool` configured from `backend/.env`, and `server.js` calls `connectDB()` **before** `app.listen(...)` so the server exits cleanly if the database is unreachable.
 
 ### Tables used by the application
 
 | Table | Purpose |
 |-------|---------|
-| `users` | accounts: `full_name`, `email`, `password` (bcrypt hash), `role` (`user`/`admin`), `avatar`, timestamps |
-| `items` | listings: `title`, `description`, `image_url`, `category`, `condition`, `owner_id`, `is_group_item`, `group_name`, `is_available` |
-| `borrow_requests` | `item_id`, `requester_id`, `start_date`, `end_date`, `message`, `status` (pending / approved / rejected / cancelled) |
-| `loans` | created from an approved request: `request_id`, `item_id`, `borrower_id`, `owner_id`, dates, `handover_code`, `handed_over_at`, `returned_at`, `status` (active / overdue / returned) |
+| `users` | accounts: `full_name`, `email`, `password` (SHA-256 on Worker / bcrypt on Express), `role` (`user`/`admin`), `avatar`, timestamps |
+| `items` | listings: `title`, `description`, `image_url`, `category`, `condition`, `owner_id`, `is_group_item`, `group_name`, `is_available`, pricing fields (`item_value`, `deposit_amount`, `per_day_charge`, `insurance_amount`, `insurance_type`) |
+| `borrow_requests` | `item_id`, `requester_id`, `start_date`, `end_date`, `message`, `status` (`pending` / `approved` / `rejected` / `cancelled`) |
+| `loans` | created from approved requests: `request_id`, `item_id`, `borrower_id`, `owner_id`, dates, `handover_code`, `handed_over_at`, `returned_at`, `status` (`active` / `overdue` / `returned`), deposit/rental/insurance payment & refund columns |
 | `reviews` | post-return ratings: `loan_id`, `reviewer_id`, `reviewee_id`, `rating`, `comment` |
-| `conversations` | chat threads scoped to a loan, an item, or admin support (`participant1_id`, `participant2_id`) |
-| `messages` | chat messages: `conversation_id`, `sender_id`, `text`, `is_read` |
+| `conversations` | chat threads scoped to a loan (`loan_id`), request (`request_id`), item (`item_id`), or admin support (`type = 'admin'`, unique partial index `idx_conversations_admin_unique`) |
+| `messages` | chat messages: `conversation_id`, `sender_id`, `text`, `is_read`, `created_at` |
 | `refresh_tokens` | hashed refresh tokens with expiry and revocation flags |
-
-### Migrations
-
-The chat system was added through a migration script rather than table re-creation:
-
-```bash
-cd backend
-node migrations/run.js migrations/add_chat_system.sql
-```
-
-- The SQL file is **idempotent** (`ADD COLUMN IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, guarded constraints), so running it twice changes nothing.
-- It adds `users.role`, the `conversations` and `messages` tables, and a trigger that keeps `conversations.updated_at` current.
 
 ### Promoting an admin
 
@@ -460,9 +414,9 @@ UPDATE users SET role = 'admin' WHERE id = <your user id>;
 
 ### Query safety notes
 
-- Every query in `src/models/*` uses **parameterized placeholders** (`$1, $2, ...`) — values are never concatenated into SQL strings, which protects against SQL injection.
-- Search input is passed as a bound parameter (e.g. `'%' || $1 || '%'` combined with `ILIKE`), not string-interpolated.
-- Loan creation re-checks `br.status = 'approved'` inside the `INSERT ... SELECT`, so a race between two simultaneous approvals cannot create duplicate loans.
+- Both the D1 Worker (`prepare().bind(...)`) and Express models (`pool.query(sql, values)`) strictly bind parameters rather than interpolating SQL strings.
+- Search filters use bound parameters (`LIKE LOWER(?)` in SQLite, `ILIKE $1` in PostgreSQL).
+- Admin support chats are backed by `idx_conversations_admin_unique` so duplicate direct admin threads per user cannot be created.
 
 ---
 

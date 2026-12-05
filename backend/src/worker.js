@@ -293,6 +293,7 @@ function normalizeRequest(row) {
   if (!row) return row;
   return {
     ...row,
+    loan_id: row.loan_id ? Number(row.loan_id) : null,
     item_value: Number(row.item_value ?? 0),
     deposit_amount: Number(row.deposit_amount ?? 0),
     per_day_charge: Number(row.per_day_charge ?? 0),
@@ -549,6 +550,7 @@ const REQUEST_SELECT = `
   substr(br.start_date, 1, 10) AS start_date,
   substr(br.end_date, 1, 10) AS end_date,
   br.status, br.message, br.created_at, br.updated_at,
+  rl.id AS loan_id,
   i.title AS item_title, i.image_url AS item_image, i.owner_id,
   COALESCE(i.item_value, 0) AS item_value,
   COALESCE(i.deposit_amount, 0) AS deposit_amount,
@@ -564,6 +566,7 @@ const REQUEST_FROM = `
   JOIN items i ON i.id = br.item_id
   JOIN users req ON req.id = br.requester_id
   JOIN users own ON own.id = i.owner_id
+  LEFT JOIN loans rl ON rl.request_id = br.id
 `;
 
 async function findRequestById(env, id) {

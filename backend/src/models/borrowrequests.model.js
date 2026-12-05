@@ -10,6 +10,7 @@ const REQUEST_SELECT = `
   to_char(br.start_date, 'YYYY-MM-DD') AS start_date,
   to_char(br.end_date,   'YYYY-MM-DD') AS end_date,
   br.status, br.message, br.created_at, br.updated_at,
+  rl.id AS loan_id,
   i.title AS item_title, i.image_url AS item_image, i.owner_id,
   COALESCE(i.item_value, 0)::float8 AS item_value,
   COALESCE(i.deposit_amount, 0)::float8 AS deposit_amount,
@@ -25,6 +26,7 @@ const REQUEST_FROM = `
   JOIN items i   ON i.id   = br.item_id
   JOIN users req ON req.id = br.requester_id
   JOIN users own ON own.id = i.owner_id
+  LEFT JOIN loans rl ON rl.request_id = br.id
 `;
 
 // small item lookup so this module doesn't depends on the items model

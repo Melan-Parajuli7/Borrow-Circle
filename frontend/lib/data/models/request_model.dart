@@ -1,3 +1,5 @@
+import '../../presentation/utils/format.dart';
+
 /// Request model representing a borrow request.
 ///
 /// Contains request details, dates, status, and participant information.
@@ -25,6 +27,9 @@ class RequestModel {
 
   /// Optional message from the requester.
   final String? message;
+
+  /// Linked loan ID once handover has been started for this approved request.
+  final int? loanId;
 
   /// Title of the requested item.
   final String itemTitle;
@@ -54,6 +59,7 @@ class RequestModel {
     required this.endDate,
     required this.status,
     this.message,
+    this.loanId,
     this.itemTitle = '',
     this.itemImage,
     this.requesterName = '',
@@ -63,10 +69,6 @@ class RequestModel {
   });
 
   /// Creates a [RequestModel] from a JSON map as returned by the API.
-  ///
-  /// Expects keys: `id`, `item_id`, `requester_id`, `owner_id`,
-  /// `start_date`, `end_date`, `status`, `message`, `item_title`,
-  /// `item_image`, `requester_name`, `requester_avatar`, `owner_name`, `created_at`.
   factory RequestModel.fromJson(Map<String, dynamic> j) => RequestModel(
     id: (j['id'] as num).toInt(),
     itemId: (j['item_id'] as num).toInt(),
@@ -76,12 +78,13 @@ class RequestModel {
     endDate: j['end_date'] as String? ?? '',
     status: j['status'] as String? ?? 'pending',
     message: j['message'] as String?,
+    loanId: (j['loan_id'] as num?)?.toInt(),
     itemTitle: j['item_title'] as String? ?? '',
     itemImage: j['item_image'] as String?,
     requesterName: j['requester_name'] as String? ?? '',
     requesterAvatar: j['requester_avatar'] as String?,
     ownerName: j['owner_name'] as String? ?? '',
-    createdAt: DateTime.tryParse('${j['created_at']}'),
+    createdAt: Fmt.parseDateTime(j['created_at']),
   );
 
   /// Converts this [RequestModel] into a JSON map.
@@ -94,6 +97,7 @@ class RequestModel {
     'end_date': endDate,
     'status': status,
     'message': message,
+    'loan_id': loanId,
     'item_title': itemTitle,
     'item_image': itemImage,
     'requester_name': requesterName,

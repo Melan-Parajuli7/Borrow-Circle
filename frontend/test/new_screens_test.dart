@@ -37,6 +37,7 @@ import 'package:borrowcircle/presentation/screens/legal_screen.dart';
 import 'package:borrowcircle/presentation/screens/loans_screen.dart';
 import 'package:borrowcircle/presentation/screens/make_request_screen.dart';
 import 'package:borrowcircle/presentation/screens/manage_group_screen.dart';
+import 'package:borrowcircle/presentation/screens/requests_screen.dart';
 import 'package:borrowcircle/presentation/screens/review_screen.dart';
 import 'package:borrowcircle/presentation/screens/reviews_screen.dart';
 import 'package:borrowcircle/presentation/screens/saved_items_screen.dart';
@@ -45,6 +46,7 @@ import 'package:borrowcircle/presentation/utils/format.dart';
 import 'package:borrowcircle/presentation/utils/receipt_export_service.dart';
 import 'package:borrowcircle/presentation/widgets/chat_input_field.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/conversation_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/favorites_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/group_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/item_viewmodel.dart';
@@ -231,8 +233,9 @@ class _FakeGroupRepo implements GroupRepository {
 }
 
 class _FakeRequestRepo implements RequestRepository {
-  _FakeRequestRepo({this.incoming = const []});
+  _FakeRequestRepo({this.incoming = const [], this.sent = const []});
   final List<RequestModel> incoming;
+  final List<RequestModel> sent;
   int? lastCreatedItemId;
   int? lastApprovedId;
 
@@ -258,7 +261,13 @@ class _FakeRequestRepo implements RequestRepository {
 
   @override
   Future<Paged<RequestModel>> getMy({int page = 1, int limit = 50}) async =>
-      const Paged(data: [], total: 0, page: 1, limit: 50, hasMore: false);
+      Paged(
+        data: sent,
+        total: sent.length,
+        page: 1,
+        limit: 50,
+        hasMore: false,
+      );
 
   @override
   Future<Paged<RequestModel>> getIncoming({
@@ -279,7 +288,24 @@ class _FakeRequestRepo implements RequestRepository {
   @override
   Future<RequestModel> approve(int id) async {
     lastApprovedId = id;
-    return incoming.firstWhere((r) => r.id == id);
+    final found = incoming.firstWhere((r) => r.id == id);
+    return RequestModel(
+      id: found.id,
+      itemId: found.itemId,
+      requesterId: found.requesterId,
+      ownerId: found.ownerId,
+      startDate: found.startDate,
+      endDate: found.endDate,
+      status: 'approved',
+      message: found.message,
+      loanId: found.loanId,
+      itemTitle: found.itemTitle,
+      itemImage: found.itemImage,
+      requesterName: found.requesterName,
+      requesterAvatar: found.requesterAvatar,
+      ownerName: found.ownerName,
+      createdAt: found.createdAt,
+    );
   }
 
   @override
@@ -313,7 +339,7 @@ class _FakeLoanRepo implements LoanRepository {
       throw UnimplementedError();
   @override
   Future<LoanCharges> quoteRequest(int requestId) async =>
-      throw UnimplementedError();
+      const LoanCharges(requestId: 6, itemValue: 500, depositAmount: 100);
   @override
   Future<LoanModel> payDeposit(int loanId, String method, {String? reference}) async =>
       throw UnimplementedError();
@@ -942,5 +968,92 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(ChatInputField), findsOneWidget);
+  });
+
+  testWidgets('RequestsScreen auto-opens Received for pending incoming requests and updates on Approve', (
+    tester,
+  ) async {
+    const sentReq = RequestModel(
+      id: 5,
+      itemId: 6,
+      requesterId: 2,
+      ownerId: 1,
+      startDate: '2026-12-06',
+      endDate: '2026-12-07',
+      status: 'approved',
+      itemTitle: 'test',
+      ownerName: 'Admin',
+    );
+    const pendingIncoming = RequestModel(
+      id: 6,
+      itemId: 7,
+      requesterId: 3,
+      ownerId: 2,
+      startDate: '2026-12-06',
+      endDate: '2026-12-10',
+      status: 'pending',
+      itemTitle: 'Lions Int',
+      requesterName: 'Melan Parajuli',
+      ownerName: 'Nabin Dhakal',
+    );
+    const startedIncoming = RequestModel(
+      id: 1,
+      itemId: 1,
+      requesterId: 3,
+      ownerId: 2,
+      startDate: '2026-12-05',
+      endDate: '2026-12-10',
+      status: 'approved',
+      loanId: 1,
+      itemTitle: 'Scientific Calculator',
+      requesterName: 'Melan Parajuli',
+      ownerName: 'Nabin Dhakal',
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final mockChatService = ChatService(
+      ApiClient(
+        MockClient((_) async => http.Response(jsonEncode({'messages': []}), 200)),
+        prefs,
+      ),
+    );
+    final reqRepo = _FakeRequestRepo(
+      sent: [sentReq],
+      incoming: [pendingIncoming, startedIncoming],
+    );
+    final reqVm = RequestViewModel(reqRepo);
+    await reqVm.load();
+    final loanVm = LoanViewModel(_FakeLoanRepo());
+    final convVm = ConversationViewModel(mockChatService);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: reqVm),
+          ChangeNotifierProvider.value(value: loanVm),
+          ChangeNotifierProvider.value(value: convVm),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(body: RequestsScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Lions Int'), findsOneWidget);
+    expect(find.text('Approve'), findsOneWidget);
+    expect(find.text('Open handover'), findsOneWidget);
+
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+
+    expect(reqRepo.lastApprovedId, 6);
+    if (find.text('Got it').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Start handover'), findsOneWidget);
   });
 }

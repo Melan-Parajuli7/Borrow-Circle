@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -22,11 +24,22 @@ class RequestsScreen extends StatefulWidget {
 
 class _RequestsScreenState extends State<RequestsScreen> {
   int _tab = 0;
+  bool _userPickedTab = false;
+  bool _autoSwitchedToReceived = false;
 
   @override
   Widget build(BuildContext context) {
     final requestViewModel = context.watch<RequestViewModel>();
-    final list = _tab == 0 ? requestViewModel.sent : requestViewModel.received;
+    if (!_userPickedTab &&
+        !_autoSwitchedToReceived &&
+        requestViewModel.pendingReceived > 0) {
+      _tab = 1;
+      _autoSwitchedToReceived = true;
+    }
+    final activeTab = _tab;
+    final list = activeTab == 0
+        ? requestViewModel.sent
+        : requestViewModel.received;
 
     return SafeArea(
       child: Column(
@@ -37,10 +50,15 @@ class _RequestsScreenState extends State<RequestsScreen> {
             child: SegmentedTabs(
               labels: [
                 'Sent \u00b7 ${requestViewModel.sent.length}',
-                'Received \u00b7 ${requestViewModel.received.length}',
+                requestViewModel.pendingReceived > 0
+                    ? 'Received \u00b7 ${requestViewModel.received.length} (${requestViewModel.pendingReceived})'
+                    : 'Received \u00b7 ${requestViewModel.received.length}',
               ],
-              selected: _tab,
-              onChanged: (i) => setState(() => _tab = i),
+              selected: activeTab,
+              onChanged: (i) => setState(() {
+                _userPickedTab = true;
+                _tab = i;
+              }),
             ),
           ),
           Expanded(
@@ -59,10 +77,10 @@ class _RequestsScreenState extends State<RequestsScreen> {
                               const SizedBox(height: 60),
                               EmptyState(
                                 icon: Icons.inbox_outlined,
-                                title: _tab == 0
+                                title: activeTab == 0
                                     ? 'No requests sent'
                                     : 'Nobody asked yet',
-                                message: _tab == 0
+                                message: activeTab == 0
                                     ? 'Find something you need on Home and tap Request to borrow.'
                                     : 'When someone asks for your items, it will show up here.',
                               ),
@@ -75,7 +93,7 @@ class _RequestsScreenState extends State<RequestsScreen> {
                                 const SizedBox(height: 14),
                             itemBuilder: (context, i) => _RequestCard(
                               request: list[i],
-                              isReceived: _tab == 1,
+                              isReceived: activeTab == 1,
                             ),
                           ),
                   ),
@@ -201,9 +219,11 @@ class _RequestCard extends StatelessWidget {
     );
     if (proceed != true || !context.mounted) return;
 
+    final requestViewModel = context.read<RequestViewModel>();
     final loan = await loanViewModel.createLoan(request.id);
     if (!context.mounted) return;
     if (loan != null) {
+      unawaited(requestViewModel.load());
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => HandoverScreen(loanId: loan.id)),
@@ -558,9 +578,21 @@ class _RequestCard extends StatelessWidget {
                 Expanded(
                   flex: 2,
                   child: PrimaryButton(
-                    text: 'Start handover',
-                    icon: Icons.handshake_outlined,
-                    onPressed: () => _startLoan(context),
+                    text: request.loanId != null
+                        ? 'Open handover'
+                        : 'Start handover',
+                    icon: request.loanId != null
+                        ? Icons.qr_code_scanner
+                        : Icons.handshake_outlined,
+                    onPressed: request.loanId != null
+                        ? () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  HandoverScreen(loanId: request.loanId!),
+                            ),
+                          )
+                        : () => _startLoan(context),
                   ),
                 ),
               ],

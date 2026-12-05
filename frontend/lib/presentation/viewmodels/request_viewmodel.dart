@@ -57,39 +57,51 @@ class RequestViewModel extends BaseViewModel {
     String? message,
   }) async {
     return runWithLoadingValue(() async {
-      return await _repository.createRequest(
+      final created = await _repository.createRequest(
         itemId: itemId,
         startDate: startDate,
         endDate: endDate,
         message: message,
       );
+      _sent.insert(0, created);
+      return created;
     });
   }
 
-  /// Approves a request.
+  void _replaceRequest(RequestModel updated) {
+    final rIdx = _received.indexWhere((r) => r.id == updated.id);
+    if (rIdx != -1) _received[rIdx] = updated;
+    final sIdx = _sent.indexWhere((r) => r.id == updated.id);
+    if (sIdx != -1) _sent[sIdx] = updated;
+  }
+
+  /// Approves a request and updates local state immediately.
   ///
   /// Returns `true` on success, `false` on failure.
   Future<bool> approve(int id) async {
     return runWithLoading(() async {
-      await _repository.approve(id);
+      final updated = await _repository.approve(id);
+      _replaceRequest(updated);
     });
   }
 
-  /// Rejects a request.
+  /// Rejects a request and updates local state immediately.
   ///
   /// Returns `true` on success, `false` on failure.
   Future<bool> reject(int id) async {
     return runWithLoading(() async {
-      await _repository.reject(id);
+      final updated = await _repository.reject(id);
+      _replaceRequest(updated);
     });
   }
 
-  /// Cancels a request.
+  /// Cancels a request and updates local state immediately.
   ///
   /// Returns `true` on success, `false` on failure.
   Future<bool> cancel(int id) async {
     return runWithLoading(() async {
-      await _repository.cancel(id);
+      final updated = await _repository.cancel(id);
+      _replaceRequest(updated);
     });
   }
 

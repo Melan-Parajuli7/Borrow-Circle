@@ -132,8 +132,15 @@ class _HomeScreenState extends State<HomeScreen> {
     required IconData icon,
     IconData? selectedIcon,
     required String label,
+    int badgeCount = 0,
   }) {
     final selected = AppNav.tabIndex.value == index;
+    final iconWidget = Icon(
+      selected ? (selectedIcon ?? icon) : icon,
+      color: selected
+          ? Theme.of(context).colorScheme.primary
+          : Theme.of(context).colorScheme.onSurfaceVariant,
+    );
     return Expanded(
       child: Semantics(
         button: true,
@@ -146,12 +153,9 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  selected ? (selectedIcon ?? icon) : icon,
-                  color: selected
-                      ? Theme.of(context).colorScheme.primary
-                      : Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                badgeCount > 0
+                    ? Badge.count(count: badgeCount, child: iconWidget)
+                    : iconWidget,
                 const SizedBox(height: 4),
                 Text(
                   label,
@@ -206,6 +210,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icons.inbox_outlined,
                 selectedIcon: Icons.inbox,
                 label: 'Requests',
+                badgeCount: context.watch<RequestViewModel>().pendingReceived,
               ),
               const SizedBox(width: 72),
               _navigationItem(index: 2, icon: Icons.repeat, label: 'Loans'),

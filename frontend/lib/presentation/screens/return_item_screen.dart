@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../utils/format.dart';
+import '../utils/receipt_export_service.dart';
 import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
 import '../../data/models/loan_model.dart';
@@ -23,12 +27,32 @@ class ReturnItemScreen extends StatefulWidget {
 
 class _ReturnItemScreenState extends State<ReturnItemScreen> {
   final List<bool> _checks = [false, false, false];
+  final List<XFile> _returnPhotos = [];
+  final _returnNote = TextEditingController();
 
   static const _labels = [
     'All parts and accessories are included',
     'No damage and everything works',
     'Item handed back to the owner',
   ];
+
+  @override
+  void dispose() {
+    _returnNote.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickReturnPhoto() async {
+    if (_returnPhotos.length >= 3) return;
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 80,
+    );
+    if (picked != null && mounted) {
+      setState(() => _returnPhotos.add(picked));
+    }
+  }
 
   /// Releases the deposit by hand. The return normally refunds it on its own,
   /// so this is the escape hatch for a loan that closed before the money moved
@@ -358,10 +382,110 @@ class _ReturnItemScreenState extends State<ReturnItemScreen> {
                                     style: const TextStyle(fontSize: 16),
                                   ),
                                 ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Text(
+                            'Return photo',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Optional',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          for (var i = 0; i < _returnPhotos.length; i++) ...[
+                            Stack(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Image.file(
+                                    File(_returnPhotos[i].path),
+                                    width: 84,
+                                    height: 84,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 4,
+                                  right: 4,
+                                  child: InkWell(
+                                    onTap: () => setState(
+                                      () => _returnPhotos.removeAt(i),
+                                    ),
+                                    child: CircleAvatar(
+                                      radius: 11,
+                                      backgroundColor: scheme.surface
+                                          .withValues(alpha: 0.9),
+                                      child: Icon(
+                                        Icons.close,
+                                        size: 14,
+                                        color: scheme.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          if (_returnPhotos.length < 3)
+                            InkWell(
+                              onTap: _pickReturnPhoto,
+                              borderRadius: BorderRadius.circular(14),
+                              child: Container(
+                                width: 84,
+                                height: 84,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: scheme.outline),
+                                  color: scheme.surfaceContainer,
+                                ),
+                                child: Icon(
+                                  Icons.photo_camera_outlined,
+                                  color: scheme.primary,
+                                  size: 28,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _returnPhotos.isEmpty
+                                  ? 'Add a quick condition photo if helpful.'
+                                  : '${_returnPhotos.length} photo${_returnPhotos.length == 1 ? '' : 's'} added',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      AppTextField(
+                        controller: _returnNote,
+                        label: 'Return note (optional)',
+                        hint: 'All parts returned. Thanks for sharing!',
+                        maxLines: 3,
+                      ),
                     ] else
                       const InfoBanner(
                         icon: Icons.info_outline,
@@ -373,7 +497,17 @@ class _ReturnItemScreenState extends State<ReturnItemScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-              child: isOwner
+              child: loan.isReturned
+                  ? PrimaryButton(
+                      text: 'Download return PDF',
+                      icon: Icons.picture_as_pdf_outlined,
+                      onPressed: () =>
+                          ReceiptExportService.downloadReturnPdfWithFeedback(
+                            context,
+                            loan,
+                          ),
+                    )
+                  : isOwner
                   ? PrimaryButton(
                       text: 'Confirm return',
                       icon: Icons.check,

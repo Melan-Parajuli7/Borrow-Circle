@@ -1,3 +1,4 @@
+import '../../core/network/app_exception.dart';
 import '../../data/models/loan_charges_model.dart';
 import '../../data/models/loan_model.dart';
 import '../../data/repositories/loan_repository.dart';
@@ -65,12 +66,22 @@ class LoanViewModel extends BaseViewModel {
     });
   }
 
+  void _upsertLoan(LoanModel updated) {
+    final bIdx = _borrowing.indexWhere((l) => l.id == updated.id);
+    if (bIdx != -1) _borrowing[bIdx] = updated;
+    final lIdx = _lending.indexWhere((l) => l.id == updated.id);
+    if (lIdx != -1) _lending[lIdx] = updated;
+  }
+
   /// Creates a loan from an approved request.
   ///
   /// Returns the created [LoanModel] on success, or `null` on failure.
   Future<LoanModel?> createLoan(int requestId) async {
     return runWithLoadingValue(() async {
-      return await _repository.createLoan(requestId);
+      final created = await _repository.createLoan(requestId);
+      _lending.removeWhere((l) => l.id == created.id);
+      _lending.insert(0, created);
+      return created;
     });
   }
 
@@ -81,9 +92,11 @@ class LoanViewModel extends BaseViewModel {
     _actionError = null;
     notifyListeners();
     try {
-      return await _repository.getLoan(id);
+      final loan = await _repository.getLoan(id);
+      _upsertLoan(loan);
+      return loan;
     } on Exception catch (e) {
-      _actionError = e.toString();
+      _actionError = AppException.friendly(e);
       notifyListeners();
       return null;
     }
@@ -94,7 +107,8 @@ class LoanViewModel extends BaseViewModel {
   /// Returns `true` on success, `false` on failure.
   Future<bool> handover(int id, String code) async {
     return runWithLoading(() async {
-      await _repository.handover(id, code);
+      final updated = await _repository.handover(id, code);
+      _upsertLoan(updated);
     });
   }
 
@@ -103,7 +117,9 @@ class LoanViewModel extends BaseViewModel {
   /// Returns the updated [LoanModel] on success, or `null` on failure.
   Future<LoanModel?> returnLoan(int id) async {
     return runWithLoadingValue(() async {
-      return await _repository.returnLoan(id);
+      final updated = await _repository.returnLoan(id);
+      _upsertLoan(updated);
+      return updated;
     });
   }
 
@@ -116,7 +132,7 @@ class LoanViewModel extends BaseViewModel {
     try {
       return await _repository.getCharges(loanId);
     } on Exception catch (e) {
-      _actionError = e.toString();
+      _actionError = AppException.friendly(e);
       notifyListeners();
       return null;
     }
@@ -129,7 +145,7 @@ class LoanViewModel extends BaseViewModel {
     try {
       return await _repository.quoteRequest(requestId);
     } on Exception catch (e) {
-      _actionError = e.toString();
+      _actionError = AppException.friendly(e);
       notifyListeners();
       return null;
     }
@@ -140,9 +156,11 @@ class LoanViewModel extends BaseViewModel {
   Future<LoanModel?> payDeposit(int loanId, String method) =>
       runWithLoadingValue<LoanModel?>(() async {
         try {
-          return await _repository.payDeposit(loanId, method);
+          final updated = await _repository.payDeposit(loanId, method);
+          _upsertLoan(updated);
+          return updated;
         } on Exception catch (e) {
-          _actionError = e.toString();
+          _actionError = AppException.friendly(e);
           return null;
         }
       });
@@ -152,9 +170,11 @@ class LoanViewModel extends BaseViewModel {
   Future<LoanModel?> payInsurance(int loanId, String method) =>
       runWithLoadingValue<LoanModel?>(() async {
         try {
-          return await _repository.payInsurance(loanId, method);
+          final updated = await _repository.payInsurance(loanId, method);
+          _upsertLoan(updated);
+          return updated;
         } on Exception catch (e) {
-          _actionError = e.toString();
+          _actionError = AppException.friendly(e);
           return null;
         }
       });
@@ -164,9 +184,11 @@ class LoanViewModel extends BaseViewModel {
   Future<LoanModel?> payRental(int loanId, String method) =>
       runWithLoadingValue<LoanModel?>(() async {
         try {
-          return await _repository.payRental(loanId, method);
+          final updated = await _repository.payRental(loanId, method);
+          _upsertLoan(updated);
+          return updated;
         } on Exception catch (e) {
-          _actionError = e.toString();
+          _actionError = AppException.friendly(e);
           return null;
         }
       });
@@ -175,9 +197,11 @@ class LoanViewModel extends BaseViewModel {
   Future<LoanModel?> refundDeposit(int loanId) =>
       runWithLoadingValue<LoanModel?>(() async {
         try {
-          return await _repository.refundDeposit(loanId);
+          final updated = await _repository.refundDeposit(loanId);
+          _upsertLoan(updated);
+          return updated;
         } on Exception catch (e) {
-          _actionError = e.toString();
+          _actionError = AppException.friendly(e);
           return null;
         }
       });

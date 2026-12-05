@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../widgets/app_widgets.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/fingerprint_viewmodel.dart';
+import './auth_screen.dart';
 import './home_screen.dart';
 import './welcome_screen.dart';
 
@@ -23,13 +25,14 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    _start();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
   /// Waits for the login check AND at least 1.5 seconds so the logo is visible,
   /// then navigates to home or welcome.
   Future<void> _start() async {
     final authViewModel = context.read<AuthViewModel>();
+    final fingerprintViewModel = context.read<FingerprintViewModel>();
 
     await Future.wait([
       authViewModel.tryAutoLogin(),
@@ -37,6 +40,23 @@ class _SplashScreenState extends State<SplashScreen> {
     ]);
 
     if (!mounted) return;
+    if (authViewModel.isLoggedIn) {
+      await fingerprintViewModel.load();
+      if (!mounted) return;
+      if (fingerprintViewModel.enabled) {
+        final unlocked = await fingerprintViewModel.authenticate();
+        if (!mounted) return;
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                unlocked ? const HomeScreen() : const AuthScreen(),
+          ),
+        );
+        return;
+      }
+    }
+
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(

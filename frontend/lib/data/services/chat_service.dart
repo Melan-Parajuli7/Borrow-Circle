@@ -14,7 +14,7 @@ class ChatService {
     int limit = 50,
   }) async {
     final response = await _apiClient.get(
-      AppConstants.chatsEndpoint,
+      AppConstants.myChatsEndpoint,
       query: {'page': page, 'limit': limit},
     );
     final data = response['conversations'] as List<dynamic>? ?? const [];
@@ -25,6 +25,19 @@ class ChatService {
           ),
         )
         .toList();
+  }
+
+  Future<ConversationModel> startItemConversation({
+    required int participantId,
+    required int itemId,
+  }) async {
+    final response = await _apiClient.post(
+      AppConstants.chatsEndpoint,
+      body: {'participant_id': participantId, 'item_id': itemId},
+    );
+    return ConversationModel.fromJson(
+      Map<String, dynamic>.from(response['conversation'] as Map),
+    );
   }
 
   Future<ConversationModel> startLoanConversation(int loanId) async {

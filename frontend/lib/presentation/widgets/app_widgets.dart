@@ -158,15 +158,19 @@ class PrimaryButton extends StatelessWidget {
                 color: Theme.of(context).colorScheme.onPrimary,
               ),
             )
-          : Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 20),
-                  const SizedBox(width: 10),
+          : FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 20),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(text, maxLines: 1, softWrap: false),
                 ],
-                Flexible(child: Text(text, overflow: TextOverflow.ellipsis)),
-              ],
+              ),
             ),
     );
   }
@@ -175,12 +179,47 @@ class PrimaryButton extends StatelessWidget {
 /// Small message at the bottom of the screen.
 void showSnack(BuildContext context, String message, {bool isError = false}) {
   final scheme = Theme.of(context).colorScheme;
+  final bg = isError ? scheme.errorContainer : scheme.primary;
+  final fg = isError ? scheme.onErrorContainer : scheme.onPrimary;
+  final cleaned = message
+      .replaceFirst(RegExp(r'^AppException:\s*'), '')
+      .replaceFirst(RegExp(r'\s*\(statusCode:\s*(?:\d+|null)\)\s*$'), '')
+      .replaceFirst(RegExp(r'^Exception:\s*'), '')
+      .trim();
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? scheme.error : scheme.primary,
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: isError
+              ? BorderSide(color: scheme.error.withValues(alpha: 0.35))
+              : BorderSide.none,
+        ),
+        backgroundColor: bg,
+        content: Row(
+          children: [
+            Icon(
+              isError ? Icons.error_outline : Icons.check_circle_outline,
+              color: isError ? scheme.error : fg,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                cleaned.isNotEmpty ? cleaned : 'Something went wrong.',
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
 }
@@ -653,6 +692,71 @@ class EmptyState extends StatelessWidget {
             if (action != null) ...[const SizedBox(height: 16), action!],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Styled inline error message box with optional Retry and Dismiss actions.
+class ErrorBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback? onRetry;
+  final VoidCallback? onDismiss;
+
+  const ErrorBanner({
+    super.key,
+    required this.message,
+    this.onRetry,
+    this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scheme.error.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(Icons.error_outline, color: scheme.error, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: scheme.onErrorContainer,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                height: 1.35,
+              ),
+            ),
+          ),
+          if (onRetry != null)
+            TextButton(
+              onPressed: onRetry,
+              style: TextButton.styleFrom(
+                foregroundColor: scheme.error,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 32),
+              ),
+              child: const Text('Retry'),
+            ),
+          if (onDismiss != null)
+            IconButton(
+              onPressed: onDismiss,
+              icon: Icon(Icons.close, size: 18, color: scheme.onErrorContainer),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              tooltip: 'Dismiss',
+            ),
+        ],
       ),
     );
   }

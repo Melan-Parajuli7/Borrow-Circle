@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:borrowcircle/core/network/api_client.dart';
+import 'package:borrowcircle/core/network/app_exception.dart';
 import 'package:borrowcircle/data/models/conversation_model.dart';
 import 'package:borrowcircle/data/models/auth_response.dart';
 import 'package:borrowcircle/data/models/message_model.dart';
@@ -13,6 +14,7 @@ import 'package:borrowcircle/data/repositories/auth_repository.dart';
 import 'package:borrowcircle/data/services/chat_service.dart';
 import 'package:borrowcircle/presentation/screens/chat_page.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
+import 'package:borrowcircle/presentation/widgets/app_widgets.dart';
 
 /// Auth repository stub that already has a logged-in user.
 class _FakeAuthRepository implements AuthRepository {
@@ -72,14 +74,18 @@ class _FakeChatService extends ChatService {
   List<MessageModel> chatMessages = List.of(defaultMessages);
   int? markedReadConversationId;
   int? lastSentToConversation;
+  Object? loadError;
+  Object? sendError;
 
   @override
   Future<List<MessageModel>> messages(
     int conversationId, {
     int page = 1,
     int limit = 50,
-  }) async =>
-      chatMessages;
+  }) async {
+    if (loadError != null) throw loadError!;
+    return chatMessages;
+  }
 
   @override
   Future<void> markRead(int conversationId) async {
@@ -88,6 +94,7 @@ class _FakeChatService extends ChatService {
 
   @override
   Future<MessageModel> sendMessage(int conversationId, String text) async {
+    if (sendError != null) throw sendError!;
     lastSentToConversation = conversationId;
     final message = MessageModel(
       id: chatMessages.length + 1,
@@ -230,5 +237,41 @@ void main() {
       find.text('Send a message to start the conversation.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('shows friendly ErrorState instead of raw AppException when loading fails',
+      (tester) async {
+    final auth = await loggedInAuth();
+    final chatService = _FakeChatService(prefs)
+      ..loadError = BadRequestException('Could not load chat history', 500);
+
+    await tester.pumpWidget(
+      wrap(ChatPage(conversation: conversation), chatService, auth),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ErrorState), findsOneWidget);
+    expect(find.text('Could not load chat history'), findsOneWidget);
+    expect(find.textContaining('AppException:'), findsNothing);
+  });
+
+  testWidgets('shows ErrorBanner message box when sending fails with existing messages',
+      (tester) async {
+    final auth = await loggedInAuth();
+    final chatService = _FakeChatService(prefs)
+      ..sendError = BadRequestException('Chat is closed for this loan', 403);
+
+    await tester.pumpWidget(
+      wrap(ChatPage(conversation: conversation), chatService, auth),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Hello?');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ErrorBanner), findsOneWidget);
+    expect(find.text('Chat is closed for this loan'), findsOneWidget);
+    expect(find.textContaining('AppException:'), findsNothing);
   });
 }

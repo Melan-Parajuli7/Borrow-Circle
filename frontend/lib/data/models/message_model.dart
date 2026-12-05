@@ -40,7 +40,10 @@ class MessageModel {
           DateTime.now(),
       senderName: field('senderName', 'sender_name') as String? ?? '',
       senderAvatar: field('senderAvatar', 'sender_avatar') as String?,
-      isRead: (field('isRead', 'is_read') as bool?) ?? false,
+      isRead: (() {
+        final raw = field('isRead', 'is_read');
+        return raw == true || raw == 1;
+      })(),
     );
   }
 }

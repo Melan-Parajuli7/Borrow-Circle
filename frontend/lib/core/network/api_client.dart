@@ -263,8 +263,11 @@ class ApiClient {
 
     if (res.statusCode >= 200 && res.statusCode < 300) return body;
 
+    final msg = (body['message'] ?? body['error']) as String?;
     throw BadRequestException(
-      body['message'] as String? ?? 'Something went wrong (${res.statusCode})',
+      (msg != null && msg.trim().isNotEmpty)
+          ? msg
+          : 'Something went wrong (${res.statusCode})',
       res.statusCode,
     );
   }

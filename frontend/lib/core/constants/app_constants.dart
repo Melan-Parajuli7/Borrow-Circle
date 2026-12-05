@@ -57,6 +57,7 @@ class AppConstants {
 
   // ---- chat endpoints ----
   static const String chatsEndpoint = '/chats';
+  static const String myChatsEndpoint = '/chats/my';
   static String chatMessagesEndpoint(int id) => '/chats/$id/messages';
   static String chatReadEndpoint(int id) => '/chats/$id/read';
   static String startLoanChatEndpoint(int loanId) => '/chats/loan/$loanId';
@@ -67,6 +68,13 @@ class AppConstants {
 
   /// SharedPreferences key under which the JWT refresh token is stored.
   static const String refreshTokenKey = 'refreshToken';
+
+  /// SharedPreferences key holding the refresh token reserved for biometric
+  /// unlock after logging out.
+  static const String biometricRefreshTokenKey = 'biometric_refresh_token';
+
+  /// SharedPreferences key tracking whether fingerprint login is enabled.
+  static const String fingerprintEnabledKey = 'fingerprint_login_enabled';
 
   /// Google Maps API key (from madpcpsgit2026).
   static const String mapsApiKey = 'AIzaSyDmMzGmGbjESph5OSbXVTktwB3OkVd6W18';

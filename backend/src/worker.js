@@ -205,7 +205,14 @@ function pageParams(url, defaultLimit = 20) {
 }
 
 function paginated(key, rows, total, { page, limit }) {
-  return { [key]: rows, page, limit, total, totalPages: Math.ceil(total / limit) };
+  return {
+    [key]: rows,
+    page,
+    limit,
+    total,
+    totalPages: Math.ceil(total / limit),
+    has_more: page * limit < total,
+  };
 }
 
 function clean(v) {
@@ -635,13 +642,35 @@ async function findConversationForViewer(env, convId, viewerId) {
 
 async function getOrCreateConversation(env, { loanId = null, itemId = null, userId1, userId2 }) {
   const [p1, p2] = normalizePair(userId1, userId2);
-  const existing = await env.DB.prepare(
-    `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
-       FROM conversations
-      WHERE participant1_id = ? AND participant2_id = ? AND loan_id IS ? AND item_id IS ?`,
-  )
-    .bind(p1, p2, loanId, itemId)
-    .first();
+  let existing;
+  if (loanId !== null) {
+    existing = await env.DB.prepare(
+      `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+         FROM conversations
+        WHERE participant1_id = ? AND participant2_id = ? AND loan_id = ?
+        ORDER BY id ASC LIMIT 1`,
+    )
+      .bind(p1, p2, loanId)
+      .first();
+  } else if (itemId !== null) {
+    existing = await env.DB.prepare(
+      `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+         FROM conversations
+        WHERE participant1_id = ? AND participant2_id = ? AND loan_id IS NULL AND item_id = ?
+        ORDER BY id ASC LIMIT 1`,
+    )
+      .bind(p1, p2, itemId)
+      .first();
+  } else {
+    existing = await env.DB.prepare(
+      `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+         FROM conversations
+        WHERE participant1_id = ? AND participant2_id = ? AND loan_id IS NULL AND item_id IS NULL
+        ORDER BY id ASC LIMIT 1`,
+    )
+      .bind(p1, p2)
+      .first();
+  }
   if (existing) return existing;
 
   const type = loanId ? "loan" : itemId ? "item" : "admin";
@@ -2148,7 +2177,7 @@ export default {
       if (path.startsWith("/api/chats")) {
         const user = await requireAuth(request, env);
 
-        if (path === "/api/chats/my" && method === "GET") {
+        if ((path === "/api/chats/my" || path === "/api/chats") && method === "GET") {
           const p = pageParams(url, 20);
           const countRow = await env.DB.prepare(
             "SELECT COUNT(*) AS total FROM conversations WHERE participant1_id = ? OR participant2_id = ?",

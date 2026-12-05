@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../core/network/app_exception.dart';
 import '../../data/models/conversation_model.dart';
 import '../../data/services/chat_service.dart';
 import 'base_viewmodel.dart';
@@ -45,7 +46,7 @@ class ConversationViewModel extends BaseViewModel {
         ..addAll(conversations);
       setBusy(false);
     } catch (error) {
-      if (!_disposed) setError(error.toString());
+      if (!_disposed) setError(AppException.friendly(error));
     } finally {
       _isRefreshing = false;
     }
@@ -53,6 +54,16 @@ class ConversationViewModel extends BaseViewModel {
 
   Future<ConversationModel?> startLoanConversation(int loanId) =>
       _start(() => _chatService.startLoanConversation(loanId));
+
+  Future<ConversationModel?> startItemConversation({
+    required int participantId,
+    required int itemId,
+  }) => _start(
+    () => _chatService.startItemConversation(
+      participantId: participantId,
+      itemId: itemId,
+    ),
+  );
 
   Future<ConversationModel?> startAdminConversation() =>
       _start(_chatService.startAdminConversation);
@@ -63,6 +74,7 @@ class ConversationViewModel extends BaseViewModel {
     setBusy(true);
     try {
       final conversation = await action();
+      if (_disposed) return conversation;
       final index = _conversations.indexWhere(
         (item) => item.id == conversation.id,
       );
@@ -71,17 +83,14 @@ class ConversationViewModel extends BaseViewModel {
       } else {
         _conversations[index] = conversation;
       }
-      notifyListeners();
-      await refresh();
+      setBusy(false);
+      // Best-effort list sync so a background refresh failure cannot prevent
+      // opening the conversation that was already returned.
+      unawaited(refresh().catchError((_) {}));
       return conversation;
     } catch (error) {
-      setError(error.toString());
+      if (!_disposed) setError(AppException.friendly(error));
       return null;
-    } finally {
-      // setBusy() clears the error, so only reset loading here when the
-      // action succeeded (setError already stopped loading on failure and
-      // the message must survive for the caller to show it).
-      if (!_disposed && error == null) setBusy(false);
     }
   }
 

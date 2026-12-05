@@ -24,6 +24,11 @@ class ReviewViewModel extends BaseViewModel {
   /// Reviews received by the current user.
   List<ReviewModel> get received => _received;
 
+  final List<ReviewModel> _given = [];
+
+  /// Reviews given by the current user.
+  List<ReviewModel> get given => _given;
+
   final Set<int> _reviewedLoanIds = {};
 
   /// IDs of loans the user has already reviewed.
@@ -44,7 +49,7 @@ class ReviewViewModel extends BaseViewModel {
         ..addAll(result.reviews.data);
       notifyListeners();
     } catch (_) {
-      // Silently ignore errors for loading received reviews
+      // Silently ignore errors for background profile loading
     }
   }
 
@@ -52,12 +57,39 @@ class ReviewViewModel extends BaseViewModel {
   Future<void> loadGiven() async {
     try {
       final result = await _repository.getGiven();
-      _reviewedLoanIds.clear();
-      _reviewedLoanIds.addAll(result.reviews.data.map((e) => e.loanId));
+      _given
+        ..clear()
+        ..addAll(result.reviews.data);
+      _reviewedLoanIds
+        ..clear()
+        ..addAll(result.reviews.data.map((e) => e.loanId));
       notifyListeners();
     } catch (_) {
-      // Silently ignore errors for loading given reviews
+      // Silently ignore errors for background loan-card loading
     }
+  }
+
+  /// Refreshes both received and given reviews, surfacing loading and error
+  /// states for the dedicated Reviews screen.
+  Future<bool> loadAllReviews() async {
+    return runWithLoading(() async {
+      final results = await Future.wait([
+        _repository.getReceived(),
+        _repository.getGiven(),
+      ]);
+      final rec = results[0];
+      final giv = results[1];
+      _summary = rec.summary;
+      _received
+        ..clear()
+        ..addAll(rec.reviews.data);
+      _given
+        ..clear()
+        ..addAll(giv.reviews.data);
+      _reviewedLoanIds
+        ..clear()
+        ..addAll(giv.reviews.data.map((e) => e.loanId));
+    });
   }
 
   /// Creates a new review for a completed loan.
@@ -103,6 +135,7 @@ class ReviewViewModel extends BaseViewModel {
     super.reset();
     _summary = const ReviewSummary();
     _received.clear();
+    _given.clear();
     _reviewedLoanIds.clear();
     _actionError = null;
   }

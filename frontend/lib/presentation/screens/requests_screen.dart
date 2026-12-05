@@ -6,8 +6,10 @@ import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
 import '../../data/models/loan_charges_model.dart';
 import '../../data/models/request_model.dart';
+import '../viewmodels/conversation_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
 import '../viewmodels/request_viewmodel.dart';
+import './chat_page.dart';
 import './handover_screen.dart';
 
 /// "My requests" screen: Sent | Received.
@@ -287,6 +289,34 @@ class _RequestCard extends StatelessWidget {
     );
   }
 
+  Future<void> _openChat(BuildContext context) async {
+    final vm = context.read<ConversationViewModel>();
+    final otherId = isReceived ? request.requesterId : request.ownerId;
+    final conv = await vm.startItemConversation(
+      participantId: otherId,
+      itemId: request.itemId,
+    );
+    if (!context.mounted) return;
+    if (conv == null) {
+      showSnack(
+        context,
+        vm.error ?? 'Could not open this conversation',
+        isError: true,
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatPage(
+          conversation: conv,
+          contextNote:
+              'Request: ${request.itemTitle} (${Fmt.range(request.startDate, request.endDate)})',
+        ),
+      ),
+    );
+  }
+
   Future<void> _run(
     BuildContext context,
     Future<bool> Function() action,
@@ -514,10 +544,25 @@ class _RequestCard extends StatelessWidget {
               ],
             )
           else if (isReceived && request.isApproved)
-            PrimaryButton(
-              text: 'Start handover',
-              icon: Icons.handshake_outlined,
-              onPressed: () => _startLoan(context),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _openChat(context),
+                    icon: const Icon(Icons.message_outlined, size: 18),
+                    label: const Text('Message'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: PrimaryButton(
+                    text: 'Start handover',
+                    icon: Icons.handshake_outlined,
+                    onPressed: () => _startLoan(context),
+                  ),
+                ),
+              ],
             )
           else if (!isReceived && request.isPending)
             Row(
@@ -527,6 +572,11 @@ class _RequestCard extends StatelessWidget {
                     'Waiting for ${request.ownerName}\u2019s approval \u00b7 Sent ${Fmt.ago(request.createdAt)}',
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _openChat(context),
+                  icon: const Icon(Icons.message_outlined, size: 18),
+                  label: const Text('Message'),
                 ),
                 TextButton(
                   onPressed: busy
@@ -541,12 +591,23 @@ class _RequestCard extends StatelessWidget {
               ],
             )
           else if (!isReceived && request.isApproved)
-            Text(
-              'Approved \u00b7 ${request.ownerName} will start the handover. Check the Loans tab.',
-              style: TextStyle(
-                color: scheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Approved \u00b7 ${request.ownerName} will start the handover. Check the Loans tab.',
+                  style: TextStyle(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _openChat(context),
+                  icon: const Icon(Icons.message_outlined, size: 18),
+                  label: const Text('Message owner'),
+                ),
+              ],
             )
           else
             Text(

@@ -6,6 +6,7 @@ import '../screens/welcome_screen.dart';
 import 'account_viewmodel.dart';
 import 'auth_viewmodel.dart';
 import 'calendar_viewmodel.dart';
+import 'favorites_viewmodel.dart';
 import 'group_viewmodel.dart';
 import 'item_viewmodel.dart';
 import 'loan_viewmodel.dart';
@@ -32,6 +33,7 @@ class AppSession {
     final loans = context.read<LoanViewModel>();
     final reviews = context.read<ReviewViewModel>();
     final groups = context.read<GroupViewModel>();
+    final favorites = context.read<FavoritesViewModel>();
     final notifications = context.read<NotificationViewModel>();
     final calendar = context.read<CalendarViewModel>();
     final tasks = context.read<TaskViewModel>();
@@ -43,6 +45,7 @@ class AppSession {
     loans.reset();
     reviews.reset();
     groups.reset();
+    favorites.reset();
     notifications.reset();
     calendar.reset();
     tasks.reset();

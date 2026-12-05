@@ -5,10 +5,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../viewmodels/app_session.dart';
 import '../utils/format.dart';
+import '../utils/receipt_export_service.dart';
 import '../../core/constants/app_static.dart';
 import '../utils/validators.dart';
 import '../widgets/app_widgets.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/favorites_viewmodel.dart';
 import '../viewmodels/group_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
@@ -19,6 +21,8 @@ import './contact_admin_screen.dart';
 import './groups_screen.dart';
 import './my_listings_screen.dart';
 import './loans_screen.dart';
+import './reviews_screen.dart';
+import './saved_items_screen.dart';
 
 // =====================================================================
 //  PROFILE SCREEN
@@ -99,7 +103,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (user == null) return const SizedBox.shrink();
 
-    final myGroups = groups.managedBy(user.id).length;
+    final myGroups = groups.memberGroupsFor(user.id).length;
     final rating = reviews.summary.total == 0
         ? '\u2014'
         : '${reviews.summary.average.toStringAsFixed(1)} \u2605';
@@ -191,18 +195,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         value: '${items.myTotal}',
                         label: 'Listings',
                         color: scheme.onSurface,
+                        onTap: () => _open(context, const MyListingsScreen()),
                       ),
                       Container(width: 1, height: 48, color: scheme.outline),
                       _Stat(
                         value: '${loans.completedCount}',
                         label: 'Loans',
                         color: scheme.secondary,
+                        onTap: () => _open(context, const HistoryScreen()),
                       ),
                       Container(width: 1, height: 48, color: scheme.outline),
                       _Stat(
                         value: '${reviews.summary.total}',
                         label: 'Reviews',
                         color: scheme.tertiary,
+                        onTap: () => _open(context, const ReviewsScreen()),
                       ),
                     ],
                   ),
@@ -317,6 +324,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       onTap: () => _open(context, const MyListingsScreen()),
                     ),
                     _MenuRow(
+                      icon: Icons.favorite_border,
+                      title: 'Saved items',
+                      trailing:
+                          '${context.watch<FavoritesViewModel>().count} saved',
+                      onTap: () => _open(context, const SavedItemsScreen()),
+                    ),
+                    _MenuRow(
+                      icon: Icons.rate_review_outlined,
+                      title: 'My reviews',
+                      trailing: '${reviews.summary.total} reviews',
+                      onTap: () => _open(context, const ReviewsScreen()),
+                    ),
+                    _MenuRow(
                       icon: Icons.history,
                       title: 'Borrowing history',
                       trailing: '${loans.completedBorrowing.length} completed',
@@ -373,25 +393,38 @@ class _Stat extends StatelessWidget {
   final String value;
   final String label;
   final Color color;
-  const _Stat({required this.value, required this.label, required this.color});
+  final VoidCallback? onTap;
+  const _Stat({
+    required this.value,
+    required this.label,
+    required this.color,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
-              color: scheme.primary,
-            ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(label, style: TextStyle(color: scheme.onSurfaceVariant)),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(color: scheme.onSurfaceVariant)),
-        ],
+        ),
       ),
     );
   }
@@ -808,7 +841,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const ScreenHeader(title: 'Borrowing history'),
+            ScreenHeader(
+              title: 'Borrowing history',
+              trailing: list.isEmpty
+                  ? null
+                  : SquareIconButton(
+                      icon: Icons.picture_as_pdf_outlined,
+                      onTap: () {
+                        final roleLabel = const [
+                          'All',
+                          'Borrowed by me',
+                          'Lent by me',
+                        ][_role];
+                        final filterLabel = _year == 0
+                            ? roleLabel
+                            : '$roleLabel ($_year)';
+                        ReceiptExportService.downloadHistoryPdfWithFeedback(
+                          context,
+                          list,
+                          filterLabel: filterLabel,
+                          myId: me,
+                        );
+                      },
+                    ),
+            ),
             Expanded(
               child: Column(
                 children: [

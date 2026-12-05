@@ -22,6 +22,7 @@ import 'package:borrowcircle/presentation/viewmodels/account_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/calendar_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/conversation_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/favorites_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/fingerprint_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/group_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/item_viewmodel.dart';
@@ -96,6 +97,7 @@ void main() async {
           create: (_) => ReviewViewModel(reviewRepository),
         ),
         ChangeNotifierProvider(create: (_) => GroupViewModel(groupRepository)),
+        ChangeNotifierProvider(create: (_) => FavoritesViewModel()),
         ChangeNotifierProvider(create: (_) => TaskViewModel(taskRepository)),
 
         // API-backed chat.

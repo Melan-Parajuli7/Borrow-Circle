@@ -7,6 +7,7 @@ import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
 import '../viewmodels/account_viewmodel.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/favorites_viewmodel.dart';
 import '../viewmodels/fingerprint_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
@@ -44,6 +45,8 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final account = context.read<AccountViewModel>();
       final notifications = context.read<NotificationViewModel>();
+      final favorites = context.read<FavoritesViewModel>();
+      final groups = context.read<GroupViewModel>();
       final fingerprint = context.read<FingerprintViewModel>();
       final userId = context.read<AuthViewModel>().user?.id;
       await _loadEverything();
@@ -51,7 +54,11 @@ class _HomeScreenState extends State<HomeScreen> {
       await account.loadPreferences();
       // Only the signed-in user's own inbox is loaded, so notifications never
       // cross over between accounts on the same device.
-      if (userId != null) await notifications.load(userId);
+      if (userId != null) {
+        await notifications.load(userId);
+        await favorites.load(userId);
+        await groups.loadJoined(userId);
+      }
       await fingerprint.load();
       if (!mounted) return;
       _syncNotifications();

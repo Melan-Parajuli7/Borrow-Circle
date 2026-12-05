@@ -40,6 +40,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
   bool _isScanning = true;
   bool _torchOn = false;
+  bool _checkingPermission = true;
+  bool _hasPermission = false;
   bool _permissionDenied = false;
   String? _startError;
 
@@ -55,12 +57,14 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     super.dispose();
   }
 
-  /// Asks for the camera, then starts the scanner.
+  /// Asks for the camera, then starts the scanner once [MobileScanner] mounts.
   ///
   /// `permanentlyDenied` (Android "Don't allow again" / iOS "Don't Allow")
   /// has no route back to the app, so the screen offers the settings shortcut.
   Future<void> _requestPermissionAndStart() async {
     setState(() {
+      _checkingPermission = true;
+      _hasPermission = false;
       _permissionDenied = false;
       _startError = null;
     });
@@ -71,16 +75,24 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     }
     if (!mounted) return;
 
-    if (status.isPermanentlyDenied) {
-      setState(() => _permissionDenied = true);
-      return;
-    }
     if (!status.isGranted) {
-      setState(() => _permissionDenied = true);
+      setState(() {
+        _checkingPermission = false;
+        _hasPermission = false;
+        _permissionDenied = true;
+      });
       return;
     }
 
-    await _startScanner();
+    setState(() {
+      _checkingPermission = false;
+      _hasPermission = true;
+    });
+
+    // Wait for MobileScanner to attach its controller before starting camera.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startScanner();
+    });
   }
 
   Future<void> _startScanner() async {
@@ -101,13 +113,28 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
   void _onDetect(BarcodeCapture capture) {
     if (!_isScanning || !mounted) return;
-    final code = capture.barcodes.firstOrNull?.rawValue?.trim();
-    if (code == null || code.isEmpty) return;
+    String? candidate;
+    for (final barcode in capture.barcodes) {
+      final raw = barcode.rawValue?.trim();
+      if (raw == null || raw.isEmpty) continue;
+      final compact = raw.replaceAll(RegExp(r'\s+'), '');
+      if (RegExp(r'^\d{6}$').hasMatch(compact)) {
+        candidate = compact;
+        break;
+      }
+      final match = RegExp(r'\b(\d{6})\b').firstMatch(raw);
+      if (match != null) {
+        candidate = match.group(1);
+        break;
+      }
+      candidate ??= compact;
+    }
+    if (candidate == null || candidate.isEmpty) return;
 
     // Stop before popping so the caller cannot be handed the same code twice.
     setState(() => _isScanning = false);
     _controller.stop();
-    Navigator.pop(context, code);
+    Navigator.pop(context, candidate);
   }
 
   @override
@@ -122,20 +149,23 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         // the bar is brand teal, so the status bar icons must be light
         systemOverlayStyle: SystemUiOverlayStyle.light,
         actions: [
-          IconButton(
-            icon: Icon(
-              _torchOn ? Icons.flash_on : Icons.flash_off,
-              color: scheme.onPrimary,
+          if (_hasPermission)
+            IconButton(
+              icon: Icon(
+                _torchOn ? Icons.flash_on : Icons.flash_off,
+                color: scheme.onPrimary,
+              ),
+              onPressed: () async {
+                await _controller.toggleTorch();
+                if (mounted) setState(() => _torchOn = !_torchOn);
+              },
+              tooltip: 'Toggle flash',
             ),
-            onPressed: () async {
-              await _controller.toggleTorch();
-              if (mounted) setState(() => _torchOn = !_torchOn);
-            },
-            tooltip: 'Toggle flash',
-          ),
         ],
       ),
-      body: _permissionDenied
+      body: _checkingPermission
+          ? bodyBody()
+          : _permissionDenied
           ? _permissionDeniedBody()
           : (_startError != null)
           ? _errorBody()
@@ -170,29 +200,40 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   /// The framing box + hint text drawn over the camera preview.
   Widget _scanOverlay() {
     final scheme = Theme.of(context).colorScheme;
-    return ColoredBox(
-      // scrim is the "dim everything behind" slot of the scheme
-      color: scheme.scrim.withValues(alpha: 0.45),
-      child: SafeArea(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 240,
-              height: 240,
-              decoration: BoxDecoration(
-                border: Border.all(color: _onCamera, width: 3),
-                borderRadius: BorderRadius.circular(22),
-              ),
+    const boxSize = 240.0;
+    const radius = 22.0;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CustomPaint(
+          painter: _ScannerCutoutPainter(
+            scrimColor: scheme.scrim.withValues(alpha: 0.52),
+            boxSize: boxSize,
+            borderRadius: radius,
+          ),
+        ),
+        Center(
+          child: Container(
+            width: boxSize,
+            height: boxSize,
+            decoration: BoxDecoration(
+              border: Border.all(color: _onCamera, width: 3),
+              borderRadius: BorderRadius.circular(radius),
             ),
-            const SizedBox(height: 24),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 32),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(32, 0, 32, 40),
               child: Text(
                 'Point the camera at the borrower\u2019s QR code.\n'
                 'It fills the code in for you automatically.',
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   color: _onCamera,
                   fontSize: 15,
                   height: 1.4,
@@ -200,9 +241,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                 ),
               ),
             ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -274,4 +315,36 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       ),
     );
   }
+}
+
+class _ScannerCutoutPainter extends CustomPainter {
+  const _ScannerCutoutPainter({
+    required this.scrimColor,
+    required this.boxSize,
+    required this.borderRadius,
+  });
+
+  final Color scrimColor;
+  final double boxSize;
+  final double borderRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final full = Path()..addRect(Offset.zero & size);
+    final holeRect = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: boxSize,
+      height: boxSize,
+    );
+    final hole = Path()
+      ..addRRect(RRect.fromRectAndRadius(holeRect, Radius.circular(borderRadius)));
+    final overlay = Path.combine(PathOperation.difference, full, hole);
+    canvas.drawPath(overlay, Paint()..color = scrimColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ScannerCutoutPainter oldDelegate) =>
+      oldDelegate.scrimColor != scrimColor ||
+      oldDelegate.boxSize != boxSize ||
+      oldDelegate.borderRadius != borderRadius;
 }

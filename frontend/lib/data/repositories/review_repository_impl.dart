@@ -62,7 +62,7 @@ class ReviewRepositoryImpl implements ReviewRepository {
   }
 
   ReviewsResult _parse(Map<String, dynamic> json) {
-    final r = (json['result'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final r = (json['result'] as Map<String, dynamic>?) ?? json;
     return ReviewsResult(
       summary: ReviewSummary.fromJson(r['summary'] as Map<String, dynamic>?),
       reviews: Paged<ReviewModel>.fromJson(r, 'reviews', ReviewModel.fromJson),

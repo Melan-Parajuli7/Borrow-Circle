@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../utils/format.dart';
+import '../utils/receipt_export_service.dart';
 import '../../core/constants/app_static.dart';
 import '../utils/validators.dart';
 import '../widgets/app_widgets.dart';
@@ -159,6 +160,19 @@ class _ReviewScreenState extends State<ReviewScreen> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            ReceiptExportService.downloadReturnPdfWithFeedback(
+                              context,
+                              loan,
+                            ),
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
+                        label: const Text('Download return PDF'),
                       ),
                     ),
                     const SizedBox(height: 22),

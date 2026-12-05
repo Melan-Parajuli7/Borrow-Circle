@@ -11,6 +11,8 @@ import '../viewmodels/loan_viewmodel.dart';
 import '../viewmodels/request_viewmodel.dart';
 import './add_item_screen.dart';
 import './item_details_screen.dart';
+import './join_group_screen.dart';
+import './manage_group_screen.dart';
 
 /// "My groups" screen.
 ///
@@ -74,7 +76,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
     final pending = context.watch<RequestViewModel>().pendingReceived;
     final loans = context.watch<LoanViewModel>();
 
-    final mine = ctrl.managedBy(me);
+    final mine = ctrl.memberGroupsFor(me);
     final others = ctrl.othersFor(me);
 
     int activeLoans(GroupModel g) {
@@ -107,10 +109,29 @@ class _GroupsScreenState extends State<GroupsScreen> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          PrimaryButton(
-                            text: 'Create group',
-                            icon: Icons.add,
-                            onPressed: () => _createGroup(context),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: PrimaryButton(
+                                  text: 'Create group',
+                                  icon: Icons.add,
+                                  onPressed: () => _createGroup(context),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const JoinGroupScreen(),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.group_add_outlined),
+                                  label: const Text('Join a group'),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 20),
 
@@ -118,19 +139,21 @@ class _GroupsScreenState extends State<GroupsScreen> {
                             const EmptyState(
                               icon: Icons.groups_outlined,
                               title: 'No groups yet',
-                              message: 'Create a group by listing a shared item for your club.',
+                              message:
+                                  'Create a group by listing a shared item for your club.',
                             ),
 
                           if (mine.isNotEmpty) ...[
                             SectionHeader(
-                              title: 'Your groups',
+                              title: 'Your memberships',
                               actionText: '${mine.length} groups',
                             ),
                             const SizedBox(height: 12),
                             for (final g in mine) ...[
                               _GroupCard(
                                 group: g,
-                                isAdmin: true,
+                                isAdmin: ctrl.isAdminOf(g, me),
+                                isJoined: ctrl.isJoined(g.name),
                                 activeLoans: activeLoans(g),
                               ),
                               const SizedBox(height: 12),
@@ -147,6 +170,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                               _GroupCard(
                                 group: g,
                                 isAdmin: false,
+                                isJoined: false,
                                 activeLoans: activeLoans(g),
                               ),
                               const SizedBox(height: 12),
@@ -197,28 +221,14 @@ class _GroupsScreenState extends State<GroupsScreen> {
 class _GroupCard extends StatelessWidget {
   final GroupModel group;
   final bool isAdmin;
+  final bool isJoined;
   final int activeLoans;
   const _GroupCard({
     required this.group,
     required this.isAdmin,
+    this.isJoined = false,
     required this.activeLoans,
   });
-
-  void _showJoinRequests(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${group.name} join requests'),
-        content: const Text('No pending join requests.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -226,7 +236,11 @@ class _GroupCard extends StatelessWidget {
     return AppCard(
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => GroupInventoryScreen(group: group)),
+        MaterialPageRoute(
+          builder: (_) => isAdmin
+              ? ManageGroupScreen(group: group)
+              : GroupInventoryScreen(group: group),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,22 +276,28 @@ class _GroupCard extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      isAdmin ? 'Club Coordinator · Admin' : 'Student Member',
+                      isAdmin
+                          ? 'Club Coordinator \u00b7 Admin'
+                          : (isJoined ? 'Member \u00b7 Joined' : 'Open to campus'),
                       style: TextStyle(color: scheme.onSurfaceVariant),
                     ),
                   ],
                 ),
               ),
               PillTag(
-                text: isAdmin ? 'Admin' : 'Member',
-                bg: isAdmin ? scheme.primaryContainer : scheme.surfaceContainer,
-                fg: isAdmin ? scheme.primary : scheme.onSurfaceVariant,
+                text: isAdmin ? 'Admin' : (isJoined ? 'Member' : 'Open'),
+                bg: isAdmin || isJoined
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainer,
+                fg: isAdmin || isJoined
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
             ],
           ),
           const SizedBox(height: 12),
           Text(
-            '${group.availableCount} free · $activeLoans loaned',
+            '${group.availableCount} free \u00b7 $activeLoans loaned',
             style: TextStyle(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
@@ -297,11 +317,11 @@ class _GroupCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '${group.itemCount} items · ${group.availableCount} available',
+                '${group.itemCount} items \u00b7 ${group.availableCount} available',
                 style: TextStyle(color: scheme.onSurfaceVariant),
               ),
               Text(
-                isAdmin ? 'Manage group →' : 'View inventory →',
+                isAdmin ? 'Manage group \u2192' : 'View inventory \u2192',
                 style: TextStyle(
                   color: scheme.primary,
                   fontWeight: FontWeight.w700,
@@ -329,9 +349,14 @@ class _GroupCard extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => _showJoinRequests(context),
-                    icon: const Icon(Icons.person_add_outlined),
-                    label: const Text('Requests'),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ManageGroupScreen(group: group),
+                      ),
+                    ),
+                    icon: const Icon(Icons.settings_outlined),
+                    label: const Text('Manage'),
                   ),
                 ),
               ],

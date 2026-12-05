@@ -12,6 +12,19 @@ class AppException implements Exception {
   /// Creates an [AppException] with an optional [statusCode].
   AppException(this.message, [this.statusCode]);
 
+  /// Returns a clean user-facing error message without raw exception prefixes
+  /// or internal status codes.
+  static String friendly(Object error) {
+    if (error is AppException) {
+      final msg = error.message.trim();
+      return msg.isNotEmpty ? msg : 'Something went wrong. Please try again.';
+    }
+    final raw = error.toString().trim();
+    const prefix = 'Exception: ';
+    final cleaned = raw.startsWith(prefix) ? raw.substring(prefix.length).trim() : raw;
+    return cleaned.isNotEmpty ? cleaned : 'Something went wrong. Please try again.';
+  }
+
   @override
   String toString() => 'AppException: $message (statusCode: $statusCode)';
 }

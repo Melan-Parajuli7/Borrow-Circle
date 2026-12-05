@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/network/app_exception.dart';
+
 /// Base class for all ViewModels in the MVVM architecture.
 ///
 /// Provides:
@@ -51,7 +53,7 @@ abstract class BaseViewModel extends ChangeNotifier {
       setBusy(false);
       return true;
     } catch (e) {
-      setError(e.toString());
+      setError(AppException.friendly(e));
       return false;
     }
   }
@@ -69,7 +71,7 @@ abstract class BaseViewModel extends ChangeNotifier {
       setBusy(false);
       return result;
     } catch (e) {
-      setError(e.toString());
+      setError(AppException.friendly(e));
       return null;
     }
   }

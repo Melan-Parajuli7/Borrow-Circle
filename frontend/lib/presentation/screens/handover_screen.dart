@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -28,6 +29,7 @@ class HandoverScreen extends StatefulWidget {
 
 class _HandoverScreenState extends State<HandoverScreen> {
   final _code = TextEditingController();
+  final _codeFocus = FocusNode();
   LoanModel? _loan;
   bool _loading = true;
 
@@ -58,8 +60,41 @@ class _HandoverScreenState extends State<HandoverScreen> {
   @override
   void dispose() {
     _code.dispose();
+    _codeFocus.dispose();
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  void _appendDigit(String digit) {
+    if (_code.text.length >= 6) return;
+    setState(() => _code.text = '${_code.text}$digit');
+  }
+
+  void _backspaceDigit() {
+    if (_code.text.isEmpty) return;
+    setState(
+      () => _code.text = _code.text.substring(0, _code.text.length - 1),
+    );
+  }
+
+  KeyEventResult _handleCodeKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final label = event.logicalKey.keyLabel;
+    if (label.length == 1 && RegExp(r'^[0-9]$').hasMatch(label)) {
+      _appendDigit(label);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.backspace) {
+      _backspaceDigit();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter &&
+        _checked &&
+        _code.text.trim().length == 6) {
+      _confirm();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   /// Fetches the loan. A [refreshing] load keeps the current content visible
@@ -129,7 +164,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
     } else {
       showSnack(
         context,
-        loanViewModel.actionError ?? 'Wrong code',
+        loanViewModel.error ?? loanViewModel.actionError ?? 'Wrong code',
         isError: true,
       );
     }
@@ -142,9 +177,9 @@ class _HandoverScreenState extends State<HandoverScreen> {
       MaterialPageRoute(builder: (_) => const QrScannerScreen()),
     );
     if (!mounted || scanned == null) return;
-    final code = scanned.trim();
-    if (code.length == 6) {
-      _code.text = code;
+    final code = scanned.replaceAll(RegExp(r'\s+'), '').trim();
+    if (RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() => _code.text = code);
     } else {
       showSnack(context, 'Invalid QR code', isError: true);
     }
@@ -218,7 +253,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                      child: _content(loan, me == loan.ownerId),
+                      child: _content(loan, me == loan.ownerId, busy),
                     ),
                   ),
               ],
@@ -261,6 +296,21 @@ class _HandoverScreenState extends State<HandoverScreen> {
       actions: [
         if (awaiting)
           IconButton(
+            tooltip: 'Message',
+            onPressed: _startingChat ? null : _openChat,
+            icon: _startingChat
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: scheme.primary,
+                    ),
+                  )
+                : Icon(Icons.chat_bubble_outline, color: scheme.primary),
+          ),
+        if (awaiting)
+          IconButton(
             tooltip: 'Refresh status',
             onPressed: _refreshing ? null : () => _load(refreshing: true),
             icon: _refreshing
@@ -280,7 +330,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
 
   /// Everything that scrolls: the loan summary, the charges, the code panel
   /// and the people / dates card.
-  Widget _content(LoanModel loan, bool isOwner) {
+  Widget _content(LoanModel loan, bool isOwner, bool busy) {
     final scheme = Theme.of(context).colorScheme;
     final started = !loan.awaitingHandover;
 
@@ -355,7 +405,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
         if (!started) const SizedBox(height: 16),
 
         if (!started && !isOwner) _borrowerCode(loan),
-        if (!started && isOwner) _ownerCodeEntry(),
+        if (!started && isOwner) _ownerCodeEntry(busy),
         if (started)
           const InfoBanner(
             icon: Icons.check_circle_outline,
@@ -411,12 +461,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
                 ],
               )
             : isOwner
-            ? PrimaryButton(
-                text: 'Confirm handover',
-                icon: Icons.check,
-                isLoading: busy,
-                onPressed: _checked ? _confirm : null,
-              )
+            ? const SizedBox.shrink()
             // The borrower's call to action is a re-read of the loan: it is
             // filled with the brand teal and spins while it fetches.
             : FilledButton.icon(
@@ -611,139 +656,249 @@ class _HandoverScreenState extends State<HandoverScreen> {
   Widget _borrowerCode(LoanModel loan) {
     final scheme = Theme.of(context).colorScheme;
     final code = loan.handoverCode ?? '';
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(26),
-      ),
-      child: Column(
-        children: [
-          Text(
-            'YOUR ONE-TIME HANDOVER CODE',
-            style: TextStyle(
-              color: scheme.onPrimaryContainer,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < 6; i++)
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  height: 56,
-                  width: 46,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    // raised above the tinted panel, like the segmented tabs
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    i < code.length ? code[i] : '-',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w800,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                ),
+    final settled = !loan.hasCharges || loan.chargesSettled;
+
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: scheme.outline),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
             ],
           ),
-          const SizedBox(height: 16),
-          if (code.length == 6)
-            // The QR itself has to stay on white: a scanner needs a light
-            // quiet zone, and that is a functional requirement, not a theme
-            // choice. Only its rounded frame follows the scheme.
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
+          child: Column(
+            children: [
+              Text(
+                'SCAN TO HANDOVER',
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
               ),
-              child: QrImageView(
-                data: code,
-                size: 140,
-                padding: EdgeInsets.zero,
+              const SizedBox(height: 18),
+              if (code.length == 6)
+                // The QR itself has to stay on white: a scanner needs a light
+                // quiet zone, and that is a functional requirement, not a theme
+                // choice.
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: scheme.outline.withValues(alpha: 0.5)),
+                  ),
+                  child: QrImageView(
+                    data: code,
+                    size: 184,
+                    padding: EdgeInsets.zero,
+                  ),
+                ),
+              const SizedBox(height: 20),
+              Text(
+                'OR ENTER CODE',
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.1,
+                ),
               ),
-            ),
-          const SizedBox(height: 12),
-          Text(
-            'Show this code to ${loan.ownerName}.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: scheme.onPrimaryContainer),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < 6; i++) ...[
+                    if (i == 3) const SizedBox(width: 10),
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      height: 50,
+                      width: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: scheme.primaryContainer.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        i < code.length ? code[i] : '-',
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: settled
+                      ? scheme.secondaryContainer
+                      : scheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: settled
+                            ? scheme.secondary
+                            : scheme.onTertiaryContainer,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      settled
+                          ? 'Waiting for ${loan.ownerName}'
+                          : 'Settle charges before pickup',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: settled
+                            ? scheme.secondary
+                            : scheme.onTertiaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Show this QR code or 6-digit code to ${loan.ownerName} at pickup.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 14,
+            color: scheme.onSurfaceVariant,
+            height: 1.4,
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _ownerCodeEntry() {
+  Widget _ownerCodeEntry(bool busy) {
     final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-         Text(
-          "Enter the borrower's 6-digit code",
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 17,
-            color: scheme.onSurface,
-          ),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _code,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontSize: 30,
-            letterSpacing: 10,
-            fontWeight: FontWeight.w800,
-          ),
-          decoration: InputDecoration(
-            hintText: '------',
-            counterText: '',
-            suffixIcon: IconButton(
-              icon:  Icon(Icons.qr_code_scanner, color: scheme.primary),
-              onPressed: _scanQR,
-              tooltip: 'Scan QR code',
+    final current = _code.text.trim();
+    final activeIndex = current.length < 6 ? current.length : 5;
+    final canConfirm = _checked && current.length == 6 && !busy;
+
+    return Focus(
+      focusNode: _codeFocus,
+      onKeyEvent: _handleCodeKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'HANDOVER CODE',
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
             ),
           ),
-        ),
-        const SizedBox(height: 10),
-        InkWell(
-          onTap: () => setState(() => _checked = !_checked),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Checkbox(
-                value: _checked,
-                activeColor: scheme.primary,
-                onChanged: (v) => setState(() => _checked = v ?? false),
-              ),
-              const Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text(
-                    'I handed over the complete item and checked that everything is in working condition.',
-                    style: TextStyle(fontSize: 15, height: 1.35),
+          const SizedBox(height: 10),
+          GestureDetector(
+            onTap: () => _codeFocus.requestFocus(),
+            child: Row(
+              children: [
+                for (var i = 0; i < 6; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      height: 58,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: i < current.length
+                            ? scheme.primaryContainer.withValues(alpha: 0.3)
+                            : scheme.surfaceContainerLowest,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: i == activeIndex
+                              ? scheme.primary
+                              : scheme.outline,
+                          width: i == activeIndex ? 2 : 1.2,
+                        ),
+                      ),
+                      child: Text(
+                        i < current.length ? current[i] : '',
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() => _checked = !_checked),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Checkbox(
+                  value: _checked,
+                  activeColor: scheme.primary,
+                  onChanged: (v) => setState(() => _checked = v ?? false),
+                ),
+                const Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text(
+                      'I handed over the complete item and checked that everything is in working condition.',
+                      style: TextStyle(fontSize: 14, height: 1.35),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-         Text(
-          'Only confirm after you gave the item. This starts the loan and records a safe handover.',
-          style: TextStyle(color: scheme.onSurfaceVariant),
-        ),
-      ],
+          const SizedBox(height: 12),
+          PrimaryButton(
+            text: 'Confirm handover',
+            icon: Icons.check,
+            isLoading: busy,
+            onPressed: canConfirm ? _confirm : null,
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _scanQR,
+            icon: const Icon(Icons.qr_code_scanner, size: 20),
+            label: const Text('Scan QR code'),
+          ),
+          const SizedBox(height: 14),
+          _CodeKeypad(
+            onDigit: _appendDigit,
+            onBackspace: _backspaceDigit,
+          ),
+        ],
+      ),
     );
   }
 
@@ -770,6 +925,81 @@ class _HandoverScreenState extends State<HandoverScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Clean 3x4 numeric keypad matching the 6-digit handover entry boxes.
+class _CodeKeypad extends StatelessWidget {
+  const _CodeKeypad({required this.onDigit, required this.onBackspace});
+
+  final ValueChanged<String> onDigit;
+  final VoidCallback onBackspace;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const rows = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+      ['', '0', 'back'],
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        children: [
+          for (var r = 0; r < rows.length; r++) ...[
+            if (r > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                for (var c = 0; c < rows[r].length; c++) ...[
+                  if (c > 0) const SizedBox(width: 8),
+                  Expanded(child: _key(context, rows[r][c], scheme)),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _key(BuildContext context, String value, ColorScheme scheme) {
+    if (value.isEmpty) {
+      return const SizedBox(height: 52);
+    }
+    final isBack = value == 'back';
+    return Material(
+      color: scheme.surfaceContainerLowest,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: isBack ? onBackspace : () => onDigit(value),
+        child: Container(
+          height: 52,
+          alignment: Alignment.center,
+          child: isBack
+              ? Icon(
+                  Icons.backspace_outlined,
+                  size: 22,
+                  color: scheme.onSurface,
+                )
+              : Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+        ),
       ),
     );
   }

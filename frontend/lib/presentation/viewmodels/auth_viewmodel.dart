@@ -1,3 +1,6 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/constants/app_constants.dart';
 import '../../data/models/user_model.dart';
 import '../../data/repositories/auth_repository.dart';
 import 'base_viewmodel.dart';
@@ -28,6 +31,34 @@ class AuthViewModel extends BaseViewModel {
     final user = await _repository.restoreSession();
     _user = user;
     notifyListeners();
+  }
+
+  /// Restores either the active session or a biometric-reserved session saved
+  /// when the user logged out with fingerprint login enabled.
+  Future<bool> tryBiometricLogin() async {
+    await tryAutoLogin();
+    if (isLoggedIn) return true;
+
+    final prefs = await SharedPreferences.getInstance();
+    final bioRefresh = prefs.getString(AppConstants.biometricRefreshTokenKey);
+    if (bioRefresh == null || bioRefresh.isEmpty) return false;
+
+    await prefs.setString(AppConstants.refreshTokenKey, bioRefresh);
+    await tryAutoLogin();
+    if (!isLoggedIn) {
+      await prefs.remove(AppConstants.refreshTokenKey);
+      await prefs.remove(AppConstants.biometricRefreshTokenKey);
+      return false;
+    }
+
+    final latestRefresh = prefs.getString(AppConstants.refreshTokenKey);
+    if (latestRefresh != null && latestRefresh.isNotEmpty) {
+      await prefs.setString(
+        AppConstants.biometricRefreshTokenKey,
+        latestRefresh,
+      );
+    }
+    return true;
   }
 
   /// Logs in a user with [email] and [password].

@@ -7,11 +7,15 @@ import '../widgets/app_widgets.dart';
 import '../../data/models/item_model.dart';
 import '../../data/models/review_model.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/conversation_viewmodel.dart';
+import '../viewmodels/favorites_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
 import '../viewmodels/review_viewmodel.dart';
 import '../viewmodels/group_viewmodel.dart';
 import './add_item_screen.dart';
+import './chat_page.dart';
 import './make_request_screen.dart';
+import './owner_profile_screen.dart';
 
 /// Item details screen.
 class ItemDetailsScreen extends StatefulWidget {
@@ -29,6 +33,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
   List<ItemModel> _groupAlternatives = [];
   bool _loanLoading = false;
   bool _extrasLoaded = false;
+  bool _startingChat = false;
 
   @override
   void initState() {
@@ -194,6 +199,36 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     );
   }
 
+  Future<void> _messageOwner() async {
+    if (_startingChat) return;
+    setState(() => _startingChat = true);
+    try {
+      final vm = context.read<ConversationViewModel>();
+      final conv = await vm.startItemConversation(
+        participantId: _item.ownerId,
+        itemId: _item.id,
+      );
+      if (!mounted) return;
+      if (conv == null) {
+        showSnack(
+          context,
+          vm.error ?? 'Could not open this conversation',
+          isError: true,
+        );
+        return;
+      }
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              ChatPage(conversation: conv, contextNote: 'Item: ${_item.title}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _startingChat = false);
+    }
+  }
+
   Future<void> _delete() async {
     final sure = await showDialog<bool>(
       context: context,
@@ -254,11 +289,27 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
           'Verified student \u00b7 ${_ownerRating!.average.toStringAsFixed(1)} \u2605 (${_ownerRating!.total} reviews)';
     }
 
+    final favorites = context.watch<FavoritesViewModel>();
+    final isFav = favorites.isFavorite(item.id);
+
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
-            const ScreenHeader(title: 'Item details'),
+            ScreenHeader(
+              title: 'Item details',
+              trailing: SquareIconButton(
+                icon: isFav ? Icons.favorite : Icons.favorite_border,
+                onTap: () async {
+                  final saved = await favorites.toggle(item.id);
+                  if (!context.mounted) return;
+                  showSnack(
+                    context,
+                    saved ? 'Saved to favorites' : 'Removed from saved items',
+                  );
+                },
+              ),
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -317,6 +368,17 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
                     // Owner card
                     AppCard(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => OwnerProfileScreen(
+                            ownerId: item.ownerId,
+                            ownerName: item.ownerName,
+                            ownerAvatar: item.ownerAvatar,
+                            contextItem: item,
+                          ),
+                        ),
+                      ),
                       child: Row(
                         children: [
                           UserAvatar(
@@ -346,6 +408,10 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                                 ),
                               ],
                             ),
+                          ),
+                          Icon(
+                            Icons.chevron_right,
+                            color: scheme.onSurfaceVariant,
                           ),
                         ],
                       ),
@@ -405,10 +471,23 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
                     if (_groupAlternatives.isNotEmpty && !isMine) ...[
                       const SizedBox(height: 14),
-                      InfoBanner(
-                        icon: Icons.groups_outlined,
-                        text:
-                            'Need a group-owned kit instead?\n${_groupAlternatives.first.groupName ?? 'A group'} has ${_groupAlternatives.length} available. Choose Peer-to-Group when making your request.',
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => MakeRequestScreen(
+                              item: item,
+                              groupAlternatives: _groupAlternatives,
+                              startAsGroup: true,
+                            ),
+                          ),
+                        ),
+                        child: InfoBanner(
+                          icon: Icons.groups_outlined,
+                          text:
+                              'Need a group-owned kit instead?\n${_groupAlternatives.first.groupName ?? 'A group'} has ${_groupAlternatives.length} available. Tap here or choose Peer-to-Group when making your request.',
+                        ),
                       ),
                     ],
                   ],
@@ -448,24 +527,50 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                         ),
                       ],
                     )
-                  : PrimaryButton(
-                      text: item.isAvailable
-                          ? 'Request to borrow'
-                          : (onLoan ? 'Currently on loan' : 'Unavailable'),
-                      icon: item.isAvailable
-                          ? Icons.arrow_forward
-                          : (onLoan
-                                ? Icons.event_outlined
-                                : Icons.block_outlined),
-                      isLoading: _loanLoading,
-                      onPressed: item.isAvailable
-                          ? () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => MakeRequestScreen(item: item),
-                              ),
-                            )
-                          : _showLoanDetails,
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _startingChat ? null : _messageOwner,
+                            icon: _startingChat
+                                ? const SizedBox(
+                                    height: 18,
+                                    width: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.message_outlined, size: 18),
+                            label: const Text('Message'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 2,
+                          child: PrimaryButton(
+                            text: item.isAvailable
+                                ? 'Request to borrow'
+                                : (onLoan ? 'Currently on loan' : 'Unavailable'),
+                            icon: item.isAvailable
+                                ? Icons.arrow_forward
+                                : (onLoan
+                                      ? Icons.event_outlined
+                                      : Icons.block_outlined),
+                            isLoading: _loanLoading,
+                            onPressed: item.isAvailable
+                                ? () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => MakeRequestScreen(
+                                        item: item,
+                                        groupAlternatives: _groupAlternatives,
+                                      ),
+                                    ),
+                                  )
+                                : _showLoanDetails,
+                          ),
+                        ),
+                      ],
                     ),
             ),
           ],

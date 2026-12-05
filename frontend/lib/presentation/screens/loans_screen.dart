@@ -342,10 +342,24 @@ class LoanCard extends StatelessWidget {
           ),
         ),
         actions: [
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await ReceiptExportService.downloadReturnPdfWithFeedback(
+                context,
+                loan,
+              );
+            },
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            label: const Text('Download PDF'),
+          ),
           TextButton(
             onPressed: () async {
               await ReceiptExportService.copy(loan);
               if (ctx.mounted) Navigator.pop(ctx);
+              if (context.mounted) {
+                showSnack(context, 'Receipt copied to clipboard');
+              }
             },
             child: const Text('Copy receipt'),
           ),
@@ -384,35 +398,17 @@ class LoanCard extends StatelessWidget {
               onPressed: () => _open(context, ReturnItemScreen(loan: loan)),
               child: const Text('How to return'),
             );
-    } else if (loan.isReturned && !reviewed) {
-      action = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OutlinedButton(
-            onPressed: () => _open(context, ReviewScreen(loan: loan)),
-            child: const Text('Leave a review'),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () {
-              Navigator.popUntil(context, (route) => route.isFirst);
-              AppNav.tabIndex.value = 0;
-            },
-            icon: const Icon(Icons.replay),
-            label: const Text('Borrow again'),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () => _showReceipt(context),
-            icon: const Icon(Icons.receipt_long_outlined),
-            label: const Text('View return receipt'),
-          ),
-        ],
-      );
     } else if (loan.isReturned) {
       action = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!reviewed) ...[
+            OutlinedButton(
+              onPressed: () => _open(context, ReviewScreen(loan: loan)),
+              child: const Text('Leave a review'),
+            ),
+            const SizedBox(height: 8),
+          ],
           OutlinedButton.icon(
             onPressed: () {
               Navigator.popUntil(context, (route) => route.isFirst);
@@ -422,10 +418,36 @@ class LoanCard extends StatelessWidget {
             label: const Text('Borrow again'),
           ),
           const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () => _showReceipt(context),
-            icon: const Icon(Icons.receipt_long_outlined),
-            label: const Text('View return receipt'),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showReceipt(context),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  label: const Text(
+                    'Receipt',
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () =>
+                      ReceiptExportService.downloadReturnPdfWithFeedback(
+                        context,
+                        loan,
+                      ),
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: const Text(
+                    'Download PDF',
+                    maxLines: 1,
+                    softWrap: false,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       );
@@ -436,6 +458,9 @@ class LoanCard extends StatelessWidget {
         loan.borrowerId != 0 &&
         loan.ownerId != 0;
     final messageButton = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
       onPressed: () async {
         final vm = context.read<ConversationViewModel>();
         final conv = await vm.startLoanConversation(loan.id);
@@ -455,8 +480,8 @@ class LoanCard extends StatelessWidget {
           ),
         );
       },
-      icon: const Icon(Icons.message, size: 18),
-      label: const Text('Message'),
+      icon: const Icon(Icons.message_outlined, size: 18),
+      label: const Text('Message', maxLines: 1, softWrap: false),
     );
 
     /// Deposit / insurance summary shown on every card that carries charges.
@@ -563,9 +588,9 @@ class LoanCard extends StatelessWidget {
             const SizedBox(height: 14),
             Row(
               children: [
-                Expanded(child: messageButton),
-                const SizedBox(width: 8),
-                Expanded(child: action),
+                Expanded(flex: 2, child: messageButton),
+                const SizedBox(width: 10),
+                Expanded(flex: 3, child: action),
               ],
             ),
           ] else ...[

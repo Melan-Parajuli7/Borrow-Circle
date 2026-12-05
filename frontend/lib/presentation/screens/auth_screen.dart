@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -6,6 +7,7 @@ import '../widgets/app_widgets.dart';
 import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/fingerprint_viewmodel.dart';
 import './home_screen.dart';
+import './legal_screen.dart';
 
 /// Login + Register screen (the "Log in | Sign up" tabs from the Figma).
 class AuthScreen extends StatefulWidget {
@@ -31,9 +33,22 @@ class _AuthScreenState extends State<AuthScreen> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
 
+  late final TapGestureRecognizer _termsTap;
+  late final TapGestureRecognizer _privacyTap;
+
   @override
   void initState() {
     super.initState();
+    _termsTap = TapGestureRecognizer()
+      ..onTap = () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => LegalDocumentScreen.terms()),
+      );
+    _privacyTap = TapGestureRecognizer()
+      ..onTap = () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => LegalDocumentScreen.privacy()),
+      );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<FingerprintViewModel>().load();
     });
@@ -41,6 +56,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
+    _termsTap.dispose();
+    _privacyTap.dispose();
     for (final c in [
       _loginEmail,
       _loginPassword,
@@ -95,9 +112,9 @@ class _AuthScreenState extends State<AuthScreen> {
     }
 
     final authViewModel = context.read<AuthViewModel>();
-    await authViewModel.tryAutoLogin();
+    final ok = await authViewModel.tryBiometricLogin();
     if (!mounted) return;
-    authViewModel.isLoggedIn
+    ok
         ? _goHome()
         : showSnack(
             context,
@@ -195,13 +212,40 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                     Center(
-                      child: Text(
-                        'By continuing, you agree to our Terms of Service\nand Privacy Policy.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 13,
+                      child: Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 13,
+                            height: 1.4,
+                          ),
+                          children: [
+                            const TextSpan(
+                              text: 'By continuing, you agree to our\n',
+                            ),
+                            TextSpan(
+                              text: 'Terms of Service',
+                              recognizer: _termsTap,
+                              style: TextStyle(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w700,
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                            const TextSpan(text: ' and '),
+                            TextSpan(
+                              text: 'Privacy Policy',
+                              recognizer: _privacyTap,
+                              style: TextStyle(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w700,
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                            const TextSpan(text: '.'),
+                          ],
                         ),
+                        textAlign: TextAlign.center,
                       ),
                     ),
                   ],

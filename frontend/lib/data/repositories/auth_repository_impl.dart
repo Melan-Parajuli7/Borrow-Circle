@@ -47,7 +47,14 @@ class AuthRepositoryImpl implements AuthRepository {
         },
         refreshOn401: false,
       );
-      return AuthResponse.fromJson(json);
+      final res = AuthResponse.fromJson(json);
+      if (_prefs.getBool(AppConstants.fingerprintEnabledKey) ?? false) {
+        await _prefs.setString(
+          AppConstants.biometricRefreshTokenKey,
+          res.refreshToken,
+        );
+      }
+      return res;
     } on AppException catch (error) {
       if (error.statusCode != null) rethrow;
       // Fallback to demo mode if backend unavailable
@@ -76,18 +83,27 @@ class AuthRepositoryImpl implements AuthRepository {
     required String email,
     required String password,
   }) async {
-    if (email.trim().toLowerCase() == _demoEmail) {
-      return _demoLogin(email, password);
-    }
-
     try {
       final json = await _apiClient.post(
         AppConstants.loginEndpoint,
         body: {'email': email.trim(), 'password': password},
         refreshOn401: false,
       );
-      return AuthResponse.fromJson(json);
-    } on AppException {
+      await _prefs.setBool(_demoSessionKey, false);
+      final res = AuthResponse.fromJson(json);
+      if (_prefs.getBool(AppConstants.fingerprintEnabledKey) ?? false) {
+        await _prefs.setString(
+          AppConstants.biometricRefreshTokenKey,
+          res.refreshToken,
+        );
+      }
+      return res;
+    } on AppException catch (error) {
+      // Only fall back to offline demo login when the backend is unreachable.
+      if (error.statusCode == null &&
+          email.trim().toLowerCase() == _demoEmail) {
+        return _demoLogin(email, password);
+      }
       rethrow;
     }
   }
@@ -147,10 +163,21 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<void> logout() async {
-    try {
-      await _apiClient.post(AppConstants.logoutEndpoint, refreshOn401: false);
-    } catch (_) {
-      // Even if the server is unreachable, we still log out locally.
+    final fpEnabled =
+        _prefs.getBool(AppConstants.fingerprintEnabledKey) ?? false;
+    final currentRefresh = _prefs.getString(AppConstants.refreshTokenKey);
+    if (fpEnabled && currentRefresh != null && currentRefresh.isNotEmpty) {
+      await _prefs.setString(
+        AppConstants.biometricRefreshTokenKey,
+        currentRefresh,
+      );
+    } else {
+      await _prefs.remove(AppConstants.biometricRefreshTokenKey);
+      try {
+        await _apiClient.post(AppConstants.logoutEndpoint, refreshOn401: false);
+      } catch (_) {
+        // Even if the server is unreachable, we still log out locally.
+      }
     }
     await _prefs.remove(AppConstants.tokenKey);
     await _prefs.remove(AppConstants.refreshTokenKey);

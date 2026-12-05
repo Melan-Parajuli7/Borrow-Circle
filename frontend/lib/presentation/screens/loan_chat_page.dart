@@ -141,6 +141,11 @@ class _LoanChatPageBodyState extends State<_LoanChatPageBody> {
             Expanded(
               child: vm.isLoading && vm.messages.isEmpty
                   ? const Center(child: CircularProgressIndicator())
+                  : vm.error != null && vm.messages.isEmpty
+                  ? ErrorState(
+                      message: vm.error!,
+                      onRetry: () => vm.load(),
+                    )
                   : vm.messages.isEmpty
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
@@ -166,14 +171,11 @@ class _LoanChatPageBodyState extends State<_LoanChatPageBody> {
                       ),
                     ),
             ),
-            if (vm.error != null)
-              Container(
-                padding: const EdgeInsets.all(8),
-                alignment: Alignment.center,
-                child: Text(
-                  vm.error!,
-                  style: TextStyle(color: scheme.error, fontSize: 13),
-                ),
+            if (vm.error != null && vm.messages.isNotEmpty)
+              ErrorBanner(
+                message: vm.error!,
+                onRetry: () => vm.refresh(),
+                onDismiss: () => vm.clearError(),
               ),
             ChatInputField(onSend: context.read<ChatViewModel>().sendMessage),
           ],

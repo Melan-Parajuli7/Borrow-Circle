@@ -396,6 +396,38 @@ void main() {
         expect(find.text('Done'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'owner enters 6-digit code via keypad and enables Confirm handover',
+      (tester) async {
+        await _pumpHandover(tester, owner, _loan());
+
+        expect(find.text('HANDOVER CODE'), findsOneWidget);
+        expect(find.widgetWithText(OutlinedButton, 'Scan QR code'), findsOneWidget);
+
+        final confirmBtn = find.widgetWithText(ElevatedButton, 'Confirm handover');
+        expect(tester.widget<ElevatedButton>(confirmBtn).onPressed, isNull);
+
+        // Scroll down so the 3x4 keypad is fully in the 800x600 test viewport.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -550));
+        await tester.pumpAndSettle();
+
+        for (final digit in ['1', '2', '3', '4', '5', '6']) {
+          final keyFinder = find.text(digit).last;
+          await tester.tap(keyFinder);
+          await tester.pump();
+        }
+
+        // Scroll back up so the checkbox is below the pinned app bar.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 350));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(Checkbox));
+        await tester.pump();
+
+        expect(tester.widget<ElevatedButton>(confirmBtn).onPressed, isNotNull);
+      },
+    );
   });
 
   // ------------------------------------------------- return screen charges

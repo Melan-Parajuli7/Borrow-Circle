@@ -29,6 +29,7 @@ import 'package:borrowcircle/core/network/api_client.dart';
 import 'package:borrowcircle/presentation/viewmodels/account_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/calendar_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/favorites_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/fingerprint_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/group_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/item_viewmodel.dart';
@@ -81,6 +82,7 @@ void main() {
           ChangeNotifierProvider(
             create: (_) => GroupViewModel(GroupRepositoryImpl(apiClient)),
           ),
+          ChangeNotifierProvider(create: (_) => FavoritesViewModel()),
         ],
         child: const BorrowCircleApp(),
       ),

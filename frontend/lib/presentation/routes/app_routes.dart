@@ -9,11 +9,15 @@ import '../screens/contact_admin_screen.dart';
 import '../screens/conversation_list_screen.dart';
 import '../screens/groups_screen.dart';
 import '../screens/home_screen.dart';
+import '../screens/join_group_screen.dart';
+import '../screens/legal_screen.dart';
 import '../screens/loans_screen.dart';
 import '../screens/map_screen.dart';
 import '../screens/notifications_screen.dart';
 import '../screens/profile_screen.dart';
 import '../screens/requests_screen.dart';
+import '../screens/reviews_screen.dart';
+import '../screens/saved_items_screen.dart';
 import '../screens/splash_screen.dart';
 import '../screens/tasks_screen.dart';
 import '../screens/welcome_screen.dart';
@@ -78,6 +82,21 @@ class AppRoutes {
   /// My tasks screen (to-do list).
   static const String tasks = '/tasks';
 
+  /// Reviews received & given screen.
+  static const String reviews = '/reviews';
+
+  /// Saved / bookmarked items screen.
+  static const String savedItems = '/saved-items';
+
+  /// Join a campus group screen.
+  static const String joinGroup = '/join-group';
+
+  /// Terms of Service screen.
+  static const String terms = '/terms';
+
+  /// Privacy Policy screen.
+  static const String privacy = '/privacy';
+
   /// Map of route names to their corresponding widget builders, suitable for
   /// passing directly to `MaterialApp.routes`.
   static Map<String, WidgetBuilder> get routes => {
@@ -98,5 +117,10 @@ class AppRoutes {
     profile: (_) => const ProfileScreen(),
     addItem: (_) => const AddItemScreen(),
     tasks: (_) => const TasksScreen(),
+    reviews: (_) => const ReviewsScreen(),
+    savedItems: (_) => const SavedItemsScreen(),
+    joinGroup: (_) => const JoinGroupScreen(),
+    terms: (_) => LegalDocumentScreen.terms(),
+    privacy: (_) => LegalDocumentScreen.privacy(),
   };
 }

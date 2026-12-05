@@ -730,7 +730,7 @@ async function findRequestById(env, id) {
 }
 
 const LOAN_SELECT = `
-  l.id, l.request_id, l.item_id, l.borrower_id, l.owner_id,
+  l.id, l.request_id, l.item_id, l.borrower_id, l.owner_id, l.handover_code,
   substr(l.start_date, 1, 10) AS start_date,
   substr(l.end_date, 1, 10) AS end_date,
   l.status, l.handed_over_at, l.returned_at, l.created_at, l.updated_at,
@@ -793,13 +793,26 @@ async function markOverdueLoans(env) {
   ).run();
 }
 
+async function ensureLoanHandoverCode(env, row) {
+  if (!row || row.stage !== "awaiting_handover") return row;
+  if (/^\d{6}$/.test(String(row.handover_code || "").trim())) return row;
+  const code = generateHandoverCode();
+  await env.DB.prepare(
+    "UPDATE loans SET handover_code = ?, updated_at = datetime('now') WHERE id = ? AND handed_over_at IS NULL",
+  )
+    .bind(code, row.id)
+    .run();
+  row.handover_code = code;
+  return row;
+}
+
 async function findLoanById(env, id) {
   const row = await env.DB.prepare(
-    `SELECT ${LOAN_SELECT}, l.handover_code ${LOAN_FROM} WHERE l.id = ?`,
+    `SELECT ${LOAN_SELECT} ${LOAN_FROM} WHERE l.id = ?`,
   )
     .bind(id)
     .first();
-  return row || null;
+  return ensureLoanHandoverCode(env, row || null);
 }
 
 const REVIEW_SELECT = `
@@ -2496,6 +2509,9 @@ export default {
           )
             .bind(...params, p.limit, p.offset)
             .all();
+          if (path === "/api/loans/lending") {
+            await Promise.all(results.map((r) => ensureLoanHandoverCode(env, r)));
+          }
           return jsonResponse(
             { success: true, ...paginated("loans", results.map((r) => presentLoan(r, user)), countRow.total, p) },
             200,

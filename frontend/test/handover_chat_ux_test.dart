@@ -428,6 +428,31 @@ void main() {
         expect(tester.widget<ElevatedButton>(confirmBtn).onPressed, isNotNull);
       },
     );
+
+    testWidgets(
+      'owner sees QR refresh fallback when handover code is missing and recovers on refresh',
+      (tester) async {
+        final repo = await _pumpHandover(
+          tester,
+          owner,
+          _loan(handoverCode: null),
+        );
+
+        expect(find.text('Handover QR is not ready yet'), findsOneWidget);
+        expect(find.byType(QrImageView), findsNothing);
+        expect(find.text('Scan QR code'), findsNothing);
+
+        repo.respondWith(_loan(handoverCode: '654321'));
+        await tester.ensureVisible(find.text('Refresh QR & code'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Refresh QR & code'));
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(QrImageView), findsOneWidget);
+        expect(find.text('Handover QR is not ready yet'), findsNothing);
+      },
+    );
   });
 
   // ------------------------------------------------- return screen charges

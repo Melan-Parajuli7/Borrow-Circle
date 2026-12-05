@@ -39,6 +39,7 @@ class _QrScannerScreenState extends State<QrScannerScreen>
   bool _checkingPermission = true;
   bool _hasPermission = false;
   bool _permissionDenied = false;
+  bool _permanentlyDenied = false;
   bool _analyzingImage = false;
   String? _startError;
 
@@ -64,49 +65,65 @@ class _QrScannerScreenState extends State<QrScannerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed && _permissionDenied) {
+      unawaited(_recheckPermissionOnResume());
+      return;
+    }
     final controller = _controller;
-    if (controller == null || !_hasPermission || !mounted) return;
+    if (controller == null || !_hasPermission) return;
     if (!controller.value.isInitialized) return;
 
     switch (state) {
       case AppLifecycleState.detached:
+        return;
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
-        return;
+      case AppLifecycleState.inactive:
+        unawaited(controller.stop());
       case AppLifecycleState.resumed:
         if (_isScanning && _startError == null) {
           unawaited(controller.start());
         }
-      case AppLifecycleState.inactive:
-        unawaited(controller.stop());
     }
   }
 
-  /// Asks for camera access first, then mounts [MobileScanner] with `autoStart: true`
-  /// so the platform camera view initializes without racing a manual start call.
+  Future<void> _recheckPermissionOnResume() async {
+    final status = await Permission.camera.status;
+    if (!mounted) return;
+    if (status.isGranted || status.isLimited) {
+      await _requestPermissionAndStart();
+    }
+  }
+
+  /// Asks for foreground camera access ("While using the app" / "Only this
+  /// time") first, then mounts [MobileScanner] with `autoStart: true` so the
+  /// platform camera view initializes without racing a manual start call.
   Future<void> _requestPermissionAndStart() async {
     setState(() {
       _checkingPermission = true;
       _hasPermission = false;
       _permissionDenied = false;
+      _permanentlyDenied = false;
       _startError = null;
       _torchOn = false;
       _isScanning = true;
     });
 
     var status = await Permission.camera.status;
-    if (!status.isGranted) {
+    if (!status.isGranted && !status.isLimited) {
       status = await Permission.camera.request();
     }
     if (!mounted) return;
 
-    if (!status.isGranted) {
+    if (!status.isGranted && !status.isLimited) {
       await _controller?.dispose();
       _controller = null;
       setState(() {
         _checkingPermission = false;
         _hasPermission = false;
         _permissionDenied = true;
+        _permanentlyDenied = status.isPermanentlyDenied;
       });
       return;
     }
@@ -118,6 +135,7 @@ class _QrScannerScreenState extends State<QrScannerScreen>
     setState(() {
       _checkingPermission = false;
       _hasPermission = true;
+      _permanentlyDenied = false;
       _scannerKey++;
     });
   }
@@ -320,24 +338,35 @@ class _QrScannerScreenState extends State<QrScannerScreen>
         icon: Icons.no_photography_outlined,
         title: 'Camera access needed',
         message:
-            'BorrowCircle uses the camera only to read the owner\u2019s '
-            'handover QR code. Turn the camera on in Settings and come back.',
+            'BorrowCircle only needs camera access while scanning the '
+            'owner\u2019s handover QR code (choose "While using the app" or '
+            '"Only this time").',
         action: Column(
           children: [
             SizedBox(
               width: 240,
               child: PrimaryButton(
-                text: 'Open settings',
-                icon: Icons.settings,
-                onPressed: () => openAppSettings(),
+                text: _permanentlyDenied
+                    ? 'Open settings'
+                    : 'Allow camera access',
+                icon: _permanentlyDenied
+                    ? Icons.settings
+                    : Icons.camera_alt_outlined,
+                onPressed: _permanentlyDenied
+                    ? () => openAppSettings()
+                    : _requestPermissionAndStart,
               ),
             ),
             const SizedBox(height: 8),
             SizedBox(
               width: 240,
               child: OutlinedButton(
-                onPressed: _requestPermissionAndStart,
-                child: const Text('Try again'),
+                onPressed: _permanentlyDenied
+                    ? _requestPermissionAndStart
+                    : () => openAppSettings(),
+                child: Text(
+                  _permanentlyDenied ? 'Try again' : 'Open settings',
+                ),
               ),
             ),
             const SizedBox(height: 8),

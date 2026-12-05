@@ -691,6 +691,47 @@ class _HandoverScreenState extends State<HandoverScreen> {
                     size: 184,
                     padding: EdgeInsets.zero,
                   ),
+                )
+              else
+                Container(
+                  width: 212,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 24,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.qr_code_2,
+                        size: 48,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        _refreshing
+                            ? 'Generating handover QR...'
+                            : 'Handover QR is not ready yet',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextButton.icon(
+                        onPressed: _refreshing
+                            ? null
+                            : () => _load(refreshing: true),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Refresh QR & code'),
+                      ),
+                    ],
+                  ),
                 ),
               const SizedBox(height: 20),
               Text(

@@ -81,6 +81,8 @@ test("Cloudflare Worker responds on /api/health and contains new routes", async 
     "/api/admin/reports",
     "text/event-stream",
     "markOverdueLoans",
+    "ensureLoanHandoverCode",
+    "l.handover_code",
   ]) {
     assert.ok(workerSrc.includes(route), `worker.js missing ${route}`);
   }

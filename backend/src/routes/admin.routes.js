@@ -33,6 +33,7 @@ router.delete("/reviews/:id", ctrl.deleteReview);
 
 // Admin support chats (conversations an admin takes part in)
 router.get("/support-chats", ctrl.getSupportChats);
+router.post("/support-chats", ctrl.startSupportChat);
 router.get("/support-chats/:id/messages", ctrl.getSupportChatMessages);
 router.post("/support-chats/:id/messages", ctrl.sendSupportMessage);
 

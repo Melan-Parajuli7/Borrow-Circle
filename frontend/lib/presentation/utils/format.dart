@@ -77,11 +77,28 @@ class Fmt {
     return e.difference(today()).inDays;
   }
 
+  /// Parses a timestamp returned by SQLite (`YYYY-MM-DD HH:MM:SS` in UTC)
+  /// or ISO-8601, preserving UTC timezone info when present or implied.
+  static DateTime? parseDateTime(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) return raw;
+    var s = raw.toString().trim();
+    if (s.isEmpty || s == 'null') return null;
+    if (RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$').hasMatch(s)) {
+      s = '${s.replaceFirst(' ', 'T')}Z';
+    } else if (RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$')
+        .hasMatch(s)) {
+      s = '${s}Z';
+    }
+    return DateTime.tryParse(s);
+  }
+
   /// "5 min ago", "1h ago", "3d ago"
   static String ago(DateTime? t) {
     if (t == null) return '';
-    final diff = DateTime.now().difference(t);
-    if (diff.inMinutes < 1) return 'just now';
+    final local = t.isUtc ? t.toLocal() : t;
+    final diff = DateTime.now().difference(local);
+    if (diff.isNegative || diff.inMinutes < 1) return 'just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     return '${diff.inDays}d ago';

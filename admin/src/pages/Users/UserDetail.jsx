@@ -11,6 +11,7 @@ import useApi from "../../hooks/useApi";
 import useAuth from "../../hooks/useAuth";
 import usePagination from "../../hooks/usePagination";
 import { getUser, updateUserRole, deleteUser } from "../../api/users";
+import { startSupportChat } from "../../api/chats";
 import { listItems } from "../../api/items";
 import UserRoleForm from "../../components/forms/UserRoleForm";
 import { errorMessage } from "../../api/axios";
@@ -80,6 +81,21 @@ export default function UserDetail() {
 
   const isSelf = String(user.id) === String(admin?.id);
 
+  const onStartChat = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const { data: res } = await startSupportChat(user.id);
+      if (res?.conversation?.id) {
+        navigate(`/support-chats/${res.conversation.id}`);
+      }
+    } catch (err) {
+      setFeedback({ type: "error", text: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className={styles.page}>
       <header className={styles["page-header"]}>
@@ -89,9 +105,16 @@ export default function UserDetail() {
             <Link to="/users">← Back to users</Link>
           </p>
         </div>
-        <Button variant="danger" onClick={() => setConfirmOpen(true)}>
-          Delete user
-        </Button>
+        <div className="row" style={{ gap: 10 }}>
+          {!isSelf && user.role !== "admin" && (
+            <Button variant="secondary" disabled={busy} onClick={onStartChat}>
+              Chat with user
+            </Button>
+          )}
+          <Button variant="danger" onClick={() => setConfirmOpen(true)}>
+            Delete user
+          </Button>
+        </div>
       </header>
 
       {feedback && (

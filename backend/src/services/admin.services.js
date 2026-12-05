@@ -243,10 +243,26 @@ const deleteReview = async (id) => {
 
 // ---- support chats ----
 
-const getSupportChats = async (query) => {
+const getSupportChats = async (query, actor) => {
   const p = pageParams(query);
+  if (actor?.id) {
+    await Chat.ensureAdminChatsForAllUsers(actor.id);
+  }
   const result = await Chat.findAdminSupportChats(p);
   return paginated("conversations")(result, p);
+};
+
+const startSupportChat = async (actor, body = {}) => {
+  const userId = parseId(body.user_id ?? body.participant_id, "user id");
+  if (userId === actor.id)
+    throw new AppError("You cannot start a conversation with yourself", 400);
+  const target = await User.findById(userId);
+  if (!target) throw new AppError("User not found", 404);
+  const conv = await Chat.getOrCreateConversation({
+    userId1: actor.id,
+    userId2: target.id,
+  });
+  return Chat.findByIdForViewer(conv.id, actor.id);
 };
 
 // Only support threads are visible here; opening one marks the user's
@@ -298,6 +314,7 @@ module.exports = {
   getReview,
   deleteReview,
   getSupportChats,
+  startSupportChat,
   getSupportChatMessages,
   sendSupportMessage,
 };

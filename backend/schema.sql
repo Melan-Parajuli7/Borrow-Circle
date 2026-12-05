@@ -103,12 +103,22 @@ CREATE TABLE IF NOT EXISTS conversations (
   participant2_id INTEGER NOT NULL,
   item_id INTEGER,
   loan_id INTEGER,
+  request_id INTEGER,
   type TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (participant1_id) REFERENCES users(id),
-  FOREIGN KEY (participant2_id) REFERENCES users(id)
+  FOREIGN KEY (participant2_id) REFERENCES users(id),
+  FOREIGN KEY (request_id) REFERENCES borrow_requests(id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_conversations_participants ON conversations(participant1_id, participant2_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_loan ON conversations(loan_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_item ON conversations(item_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_request ON conversations(request_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_admin_unique
+  ON conversations(participant1_id, participant2_id)
+  WHERE loan_id IS NULL AND item_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

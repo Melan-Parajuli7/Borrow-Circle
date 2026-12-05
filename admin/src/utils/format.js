@@ -1,9 +1,24 @@
 // Display formatters shared by the dashboard pages.
 
+export const parseDate = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  let s = String(value).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    s = `${s.replace(" ", "T")}Z`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    s = `${s}Z`;
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 export const formatDateTime = (value) => {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "—";
+  const d = parseDate(value);
+  if (!d) return "—";
   return d.toLocaleString(undefined, {
     year: "numeric",
     month: "short",
@@ -13,10 +28,31 @@ export const formatDateTime = (value) => {
   });
 };
 
+export const formatMessageTime = (value) => {
+  const d = parseDate(value);
+  if (!d) return "—";
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
 export const formatDate = (value) => {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "—";
+  const d = parseDate(value);
+  if (!d) return "—";
   return d.toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
@@ -25,10 +61,9 @@ export const formatDate = (value) => {
 };
 
 export const timeAgo = (value) => {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "—";
-  const seconds = Math.round((Date.now() - d.getTime()) / 1000);
+  const d = parseDate(value);
+  if (!d) return "—";
+  const seconds = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
   if (seconds < 60) return "just now";
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;

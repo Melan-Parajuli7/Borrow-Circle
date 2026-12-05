@@ -7,7 +7,7 @@ import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import useApi from "../../hooks/useApi";
 import useAuth from "../../hooks/useAuth";
 import { getSupportChatMessages, sendSupportMessage } from "../../api/chats";
-import { timeAgo } from "../../utils/format";
+import { formatMessageTime, timeAgo } from "../../utils/format";
 import styles from "../../styles/pages.module.css";
 
 // Mirrors the DB check on messages.text
@@ -113,7 +113,7 @@ export default function SupportChatDetail() {
                   >
                     <div className={styles["chat-meta"]}>
                       {message.sender_name || (mine ? "Admin" : "User")} ·{" "}
-                      {timeAgo(message.created_at)}
+                      {formatMessageTime(message.created_at)} ({timeAgo(message.created_at)})
                     </div>
                     <div>{message.text}</div>
                   </div>

@@ -178,7 +178,17 @@ class _ChatPageBodyState extends State<_ChatPageBody> {
                 onRetry: () => vm.refresh(),
                 onDismiss: () => vm.clearError(),
               ),
-            ChatInputField(onSend: context.read<ChatViewModel>().sendMessage),
+            if (widget.conversation.isAdminChat || widget.conversation.canSend)
+              ChatInputField(onSend: context.read<ChatViewModel>().sendMessage)
+            else
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: InfoBanner(
+                  icon: Icons.lock_outline,
+                  text:
+                      'Chat is only available during an active borrow request or loan.',
+                ),
+              ),
           ],
         ),
       ),

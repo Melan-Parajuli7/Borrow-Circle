@@ -6,6 +6,8 @@ import '../../data/models/review_model.dart';
 import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/conversation_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
+import '../viewmodels/loan_viewmodel.dart';
+import '../viewmodels/request_viewmodel.dart';
 import '../viewmodels/review_viewmodel.dart';
 import '../widgets/app_widgets.dart';
 import './chat_page.dart';
@@ -98,6 +100,20 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
     final me = context.watch<AuthViewModel>().user;
     final isMe = me?.id == widget.ownerId;
     final allItems = context.watch<ItemViewModel>().items;
+    final loans = context.watch<LoanViewModel>();
+    final requests = context.watch<RequestViewModel>();
+    final canBorrowChat =
+        me?.role == 'admin' ||
+        loans.activeBorrowing.any((l) => l.ownerId == widget.ownerId) ||
+        loans.activeLending.any((l) => l.borrowerId == widget.ownerId) ||
+        requests.sent.any(
+          (r) =>
+              r.ownerId == widget.ownerId && (r.isPending || r.isApproved),
+        ) ||
+        requests.received.any(
+          (r) =>
+              r.requesterId == widget.ownerId && (r.isPending || r.isApproved),
+        );
     final ownerItems = [
       if (widget.contextItem != null &&
           !allItems.any((i) => i.id == widget.contextItem!.id))
@@ -163,7 +179,16 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
                             OutlinedButton.icon(
                               onPressed: _startingChat
                                   ? null
-                                  : () => _messageOwner(ownerItems),
+                                  : () {
+                                      if (!canBorrowChat) {
+                                        showSnack(
+                                          context,
+                                          'User-to-user chat opens during an active borrow request or loan.',
+                                        );
+                                        return;
+                                      }
+                                      _messageOwner(ownerItems);
+                                    },
                               icon: _startingChat
                                   ? const SizedBox(
                                       height: 18,
@@ -172,7 +197,11 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
                                         strokeWidth: 2,
                                       ),
                                     )
-                                  : const Icon(Icons.message_outlined),
+                                  : Icon(
+                                      canBorrowChat
+                                          ? Icons.message_outlined
+                                          : Icons.lock_outline,
+                                    ),
                               label: Text('Message ${widget.ownerName}'),
                             ),
                           ],

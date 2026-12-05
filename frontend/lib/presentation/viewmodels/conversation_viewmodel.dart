@@ -58,10 +58,12 @@ class ConversationViewModel extends BaseViewModel {
   Future<ConversationModel?> startItemConversation({
     required int participantId,
     required int itemId,
+    int? requestId,
   }) => _start(
     () => _chatService.startItemConversation(
       participantId: participantId,
       itemId: itemId,
+      requestId: requestId,
     ),
   );
 

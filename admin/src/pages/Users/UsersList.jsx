@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Select from "../../components/ui/Select";
@@ -10,16 +10,32 @@ import LoadingSpinner from "../../components/ui/LoadingSpinner";
 import usePagination from "../../hooks/usePagination";
 import useApi from "../../hooks/useApi";
 import { listUsers } from "../../api/users";
+import { startSupportChat } from "../../api/chats";
+import { errorMessage } from "../../api/axios";
 import { buildQuery } from "../../utils/helpers";
 import { formatDate, formatNumber } from "../../utils/format";
 import styles from "../../styles/pages.module.css";
 
 // Every account, searchable by name/email and filterable by role.
 export default function UsersList() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const pagination = usePagination();
   const [search, setSearch] = useState(searchParams.get("search") || "");
   const [role, setRole] = useState(searchParams.get("role") || "");
+  const [chatError, setChatError] = useState(null);
+
+  const openChat = async (userId) => {
+    setChatError(null);
+    try {
+      const { data: res } = await startSupportChat(userId);
+      if (res?.conversation?.id) {
+        navigate(`/support-chats/${res.conversation.id}`);
+      }
+    } catch (err) {
+      setChatError(errorMessage(err));
+    }
+  };
 
   const query = buildQuery(pagination.queryParams({ search, role }));
 
@@ -71,6 +87,7 @@ export default function UsersList() {
       </form>
 
       {error && <div className="alert alert-error">{error}</div>}
+      {chatError && <div className="alert alert-error">{chatError}</div>}
       {loading && !data && <LoadingSpinner size={28} />}
 
       <Table
@@ -95,9 +112,21 @@ export default function UsersList() {
             key: "actions",
             label: "Actions",
             render: (row) => (
-              <Link className="text-sm" to={`/users/${row.id}`}>
-                View
-              </Link>
+              <div className="row" style={{ gap: 10 }}>
+                <Link className="text-sm" to={`/users/${row.id}`}>
+                  View
+                </Link>
+                {row.role !== "admin" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => openChat(row.id)}
+                  >
+                    Chat
+                  </Button>
+                )}
+              </div>
             ),
           },
         ]}

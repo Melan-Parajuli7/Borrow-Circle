@@ -84,15 +84,30 @@ const loadConversation = async (user, conversationId) => {
   return conversation;
 };
 
-// Re-checks the loan stage on every message, so a finished loan
-// cannot keep collecting chat messages.
-const assertChatStage = async (conversation) => {
-  if (!conversation.loan_id) return;
-  await Loan.markOverdue(); // refresh derived stages before deciding
-  const loan = await Loan.findById(conversation.loan_id);
-  if (loan && !CHAT_STAGES.includes(loan.stage))
+// Re-checks the loan or borrow-request state on every message.
+// Admin <-> User conversations are always open anytime; user <-> user
+// conversations are only open during an active borrow request or loan.
+const assertChatStage = async (conversation, actor) => {
+  if (actor?.role === "admin") return;
+  if (await Chat.isSupportConversation(conversation.id)) return;
+  if (conversation.loan_id) {
+    await Loan.markOverdue(); // refresh derived stages before deciding
+    const loan = await Loan.findById(conversation.loan_id);
+    if (loan && !CHAT_STAGES.includes(loan.stage))
+      throw new AppError(
+        `Chat is closed because this loan is ${loan.stage.replace("_", " ")}`,
+        403,
+      );
+    return;
+  }
+  const active = await Chat.hasActiveBorrowScope({
+    userId1: conversation.participant1_id,
+    userId2: conversation.participant2_id,
+    itemId: conversation.item_id,
+  });
+  if (!active)
     throw new AppError(
-      `Chat is closed because this loan is ${loan.stage.replace("_", " ")}`,
+      "Users can only chat during an active borrow request or loan",
       403,
     );
 };
@@ -170,9 +185,21 @@ const startConversation = async (user, body = {}) => {
     const participantIsOwner = item.owner_id === participantId;
     if (!userIsOwner && !participantIsOwner && user.role !== "admin")
       throw new AppError(
-        "You can only chat about an item you own or want to borrow",
+        "You can only chat about an item during a borrow request or loan",
         403,
       );
+    if (user.role !== "admin" && participant.role !== "admin") {
+      const allowed = await Chat.hasActiveBorrowScope({
+        userId1: user.id,
+        userId2: participantId,
+        itemId,
+      });
+      if (!allowed)
+        throw new AppError(
+          "Users can only chat during an active borrow request or loan",
+          403,
+        );
+    }
 
     const conversation = await Chat.getOrCreateConversation({
       itemId,
@@ -265,7 +292,7 @@ const getMessages = async (user, conversationId, query) => {
 
 const sendMessage = async (user, conversationId, text) => {
   const conversation = await loadConversation(user, conversationId);
-  await assertChatStage(conversation);
+  await assertChatStage(conversation, user);
   return Chat.createMessage(conversation.id, user.id, cleanText(text));
 };
 

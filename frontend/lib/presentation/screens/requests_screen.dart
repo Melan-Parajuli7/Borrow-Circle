@@ -295,6 +295,7 @@ class _RequestCard extends StatelessWidget {
     final conv = await vm.startItemConversation(
       participantId: otherId,
       itemId: request.itemId,
+      requestId: request.id,
     );
     if (!context.mounted) return;
     if (conv == null) {

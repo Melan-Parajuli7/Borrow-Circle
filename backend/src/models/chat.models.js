@@ -9,11 +9,12 @@ const normalizePair = (a, b) => (a < b ? [a, b] : [b, a]);
 // Row shape returned for a conversation, from the point of view of the user
 // asking ($1): the "other" side of the chat is exposed as participant_*.
 const CONVERSATION_SELECT = `
-    c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+    c.id, c.loan_id, c.item_id, c.request_id, c.created_at, c.updated_at,
     CASE WHEN c.participant1_id = $1 THEN c.participant2_id
          ELSE c.participant1_id END AS participant_id,
     peer.full_name AS participant_name,
     peer.avatar AS participant_avatar,
+    peer.role AS participant_role,
     COALESCE(i.id, li.id) AS item_id,
     COALESCE(i.title, li.title) AS item_title,
     last_msg.text AS last_message,
@@ -174,10 +175,12 @@ const findAdminSupportChats = async ({ limit = 20, offset = 0 } = {}) => {
       WHERE p1.role = 'admin' OR p2.role = 'admin'`,
   );
   const { rows } = await pool.query(
-    `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+    `SELECT c.id, c.loan_id, c.item_id, c.request_id, c.created_at, c.updated_at,
             nu.id AS participant_id,
             nu.full_name AS participant_name,
+            nu.email AS participant_email,
             nu.avatar AS participant_avatar,
+            nu.role AS participant_role,
             last_msg.text AS last_message,
             last_msg.created_at AS last_message_at,
             (
@@ -199,7 +202,8 @@ const findAdminSupportChats = async ({ limit = 20, offset = 0 } = {}) => {
             LIMIT 1
        ) last_msg ON TRUE
       WHERE p1.role = 'admin' OR p2.role = 'admin'
-      ORDER BY COALESCE(last_msg.created_at, c.updated_at) DESC, c.id DESC
+      ORDER BY CASE WHEN last_msg.created_at IS NULL THEN 1 ELSE 0 END ASC,
+               COALESCE(last_msg.created_at, c.updated_at) DESC, c.id DESC
       LIMIT $1 OFFSET $2`,
     [limit, offset],
   );
@@ -273,6 +277,50 @@ const markAsRead = async (conversationId, userId) => {
   return rowCount;
 };
 
+const ensureAdminChatsForAllUsers = async (adminId) => {
+  await pool.query(
+    `INSERT INTO conversations (participant1_id, participant2_id)
+     SELECT LEAST($1::int, u.id), GREATEST($1::int, u.id)
+       FROM users u
+      WHERE u.role <> 'admin'
+        AND NOT EXISTS (
+          SELECT 1 FROM conversations c
+           WHERE c.loan_id IS NULL AND c.item_id IS NULL
+             AND c.participant1_id = LEAST($1::int, u.id)
+             AND c.participant2_id = GREATEST($1::int, u.id)
+        )`,
+    [adminId],
+  );
+};
+
+const hasActiveBorrowScope = async ({ userId1, userId2, itemId = null }) => {
+  const params = [userId1, userId2, userId2, userId1];
+  const itemFilterLoan = itemId ? "AND item_id = $5" : "";
+  const itemFilterReq = itemId ? "AND br.item_id = $5" : "";
+  if (itemId) params.push(itemId);
+
+  const { rows: loanRows } = await pool.query(
+    `SELECT 1 FROM loans
+      WHERE status IN ('active', 'overdue') AND returned_at IS NULL
+        AND ((borrower_id = $1 AND owner_id = $2) OR (borrower_id = $3 AND owner_id = $4))
+        ${itemFilterLoan}
+      LIMIT 1`,
+    params,
+  );
+  if (loanRows.length > 0) return true;
+
+  const { rows: reqRows } = await pool.query(
+    `SELECT 1 FROM borrow_requests br
+       JOIN items i ON i.id = br.item_id
+      WHERE br.status IN ('pending', 'approved')
+        AND ((br.requester_id = $1 AND i.owner_id = $2) OR (br.requester_id = $3 AND i.owner_id = $4))
+        ${itemFilterReq}
+      LIMIT 1`,
+    params,
+  );
+  return reqRows.length > 0;
+};
+
 // Total unread messages across every conversation of the user (badge count)
 const getUnreadCount = async (userId) => {
   const { rows } = await pool.query(
@@ -299,6 +347,8 @@ module.exports = {
   findUserConversations,
   findAdminSupportChats,
   isSupportConversation,
+  ensureAdminChatsForAllUsers,
+  hasActiveBorrowScope,
   getMessages,
   createMessage,
   markAsRead,

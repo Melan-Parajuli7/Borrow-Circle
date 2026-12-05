@@ -317,9 +317,37 @@ function normalizeLoan(row) {
   };
 }
 
+function toUtcIso(value) {
+  if (value === null || value === undefined) return value;
+  const s = String(value).trim();
+  if (!s) return s;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    return `${s.replace(" ", "T")}Z`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    return `${s}Z`;
+  }
+  return s;
+}
+
 function normalizeMessage(row) {
   if (!row) return row;
-  return { ...row, is_read: Boolean(row.is_read) };
+  return {
+    ...row,
+    is_read: Boolean(row.is_read),
+    created_at: toUtcIso(row.created_at),
+  };
+}
+
+function normalizeConversation(row, canSend = true) {
+  if (!row) return row;
+  return {
+    ...row,
+    created_at: toUtcIso(row.created_at),
+    updated_at: toUtcIso(row.updated_at),
+    last_message_at: toUtcIso(row.last_message_at),
+    can_send: Boolean(canSend),
+  };
 }
 
 function presentLoan(loan, user) {
@@ -618,34 +646,117 @@ function normalizePair(a, b) {
   return a < b ? [a, b] : [b, a];
 }
 
+async function hasActiveBorrowScope(env, { userId1, userId2, itemId = null, loanId = null, requestId = null }) {
+  if (loanId) {
+    const row = await env.DB.prepare(
+      `SELECT 1 FROM loans
+        WHERE id = ? AND status IN ('active', 'overdue') AND returned_at IS NULL
+          AND ((borrower_id = ? AND owner_id = ?) OR (borrower_id = ? AND owner_id = ?))
+        LIMIT 1`,
+    )
+      .bind(loanId, userId1, userId2, userId2, userId1)
+      .first();
+    return Boolean(row);
+  }
+
+  const activeLoan = await env.DB.prepare(
+    `SELECT 1 FROM loans
+      WHERE status IN ('active', 'overdue') AND returned_at IS NULL
+        AND ((borrower_id = ? AND owner_id = ?) OR (borrower_id = ? AND owner_id = ?))
+        ${itemId ? "AND item_id = ?" : ""}
+      LIMIT 1`,
+  )
+    .bind(...(itemId ? [userId1, userId2, userId2, userId1, itemId] : [userId1, userId2, userId2, userId1]))
+    .first();
+  if (activeLoan) return true;
+
+  const activeReq = await env.DB.prepare(
+    `SELECT 1 FROM borrow_requests br
+       JOIN items i ON i.id = br.item_id
+      WHERE br.status IN ('pending', 'approved')
+        AND ((br.requester_id = ? AND i.owner_id = ?) OR (br.requester_id = ? AND i.owner_id = ?))
+        ${itemId ? "AND br.item_id = ?" : ""}
+        ${requestId ? "AND br.id = ?" : ""}
+      LIMIT 1`,
+  )
+    .bind(
+      ...[
+        userId1,
+        userId2,
+        userId2,
+        userId1,
+        ...(itemId ? [itemId] : []),
+        ...(requestId ? [requestId] : []),
+      ],
+    )
+    .first();
+  return Boolean(activeReq);
+}
+
+async function canSendInConversation(env, conv, viewer) {
+  if (!conv) return false;
+  if (viewer?.role === "admin") return true;
+  if (conv.type === "admin" && !conv.loan_id && !conv.item_id) return true;
+
+  const roles = await env.DB.prepare(
+    "SELECT id, role FROM users WHERE id IN (?, ?)",
+  )
+    .bind(conv.participant1_id, conv.participant2_id)
+    .all();
+  if ((roles.results || []).some((u) => u.role === "admin")) {
+    return true;
+  }
+
+  if (conv.loan_id) {
+    await markOverdueLoans(env);
+    const loan = await findLoanById(env, conv.loan_id);
+    return Boolean(loan && CHAT_STAGES.includes(loan.stage));
+  }
+
+  return hasActiveBorrowScope(env, {
+    userId1: conv.participant1_id,
+    userId2: conv.participant2_id,
+    itemId: conv.item_id,
+    requestId: conv.request_id,
+  });
+}
+
 async function findConversationForViewer(env, convId, viewerId) {
-  return env.DB.prepare(
-    `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+  const row = await env.DB.prepare(
+    `SELECT c.id, c.loan_id, c.item_id, c.request_id, c.type,
+            c.participant1_id, c.participant2_id, c.created_at, c.updated_at,
             CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END AS participant_id,
             peer.full_name AS participant_name,
             peer.avatar AS participant_avatar,
+            peer.role AS participant_role,
+            viewer.role AS viewer_role,
             COALESCE(i.id, li.id) AS item_id,
             COALESCE(i.title, li.title) AS item_title,
             (SELECT m.text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
             (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
             (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id <> ? AND m.is_read = 0) AS unread_count
        FROM conversations c
+       JOIN users viewer ON viewer.id = ?
        JOIN users peer ON peer.id = CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END
        LEFT JOIN loans l ON l.id = c.loan_id
        LEFT JOIN items i ON i.id = c.item_id
        LEFT JOIN items li ON li.id = l.item_id
       WHERE c.id = ?`,
   )
-    .bind(viewerId, viewerId, viewerId, convId)
+    .bind(viewerId, viewerId, viewerId, viewerId, convId)
     .first();
+  if (!row) return null;
+  const canSend = await canSendInConversation(env, row, { role: row.viewer_role });
+  const { viewer_role: _vr, participant1_id: _p1, participant2_id: _p2, ...cleanRow } = row;
+  return normalizeConversation(cleanRow, canSend);
 }
 
-async function getOrCreateConversation(env, { loanId = null, itemId = null, userId1, userId2 }) {
+async function getOrCreateConversation(env, { loanId = null, itemId = null, requestId = null, userId1, userId2 }) {
   const [p1, p2] = normalizePair(userId1, userId2);
   let existing;
   if (loanId !== null) {
     existing = await env.DB.prepare(
-      `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+      `SELECT id, loan_id, item_id, request_id, type, participant1_id, participant2_id, created_at, updated_at
          FROM conversations
         WHERE participant1_id = ? AND participant2_id = ? AND loan_id = ?
         ORDER BY id ASC LIMIT 1`,
@@ -654,7 +765,7 @@ async function getOrCreateConversation(env, { loanId = null, itemId = null, user
       .first();
   } else if (itemId !== null) {
     existing = await env.DB.prepare(
-      `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+      `SELECT id, loan_id, item_id, request_id, type, participant1_id, participant2_id, created_at, updated_at
          FROM conversations
         WHERE participant1_id = ? AND participant2_id = ? AND loan_id IS NULL AND item_id = ?
         ORDER BY id ASC LIMIT 1`,
@@ -663,7 +774,7 @@ async function getOrCreateConversation(env, { loanId = null, itemId = null, user
       .first();
   } else {
     existing = await env.DB.prepare(
-      `SELECT id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at
+      `SELECT id, loan_id, item_id, request_id, type, participant1_id, participant2_id, created_at, updated_at
          FROM conversations
         WHERE participant1_id = ? AND participant2_id = ? AND loan_id IS NULL AND item_id IS NULL
         ORDER BY id ASC LIMIT 1`,
@@ -671,15 +782,22 @@ async function getOrCreateConversation(env, { loanId = null, itemId = null, user
       .bind(p1, p2)
       .first();
   }
-  if (existing) return existing;
+  if (existing) {
+    if (requestId !== null && existing.request_id !== requestId) {
+      await env.DB.prepare("UPDATE conversations SET request_id = ? WHERE id = ?")
+        .bind(requestId, existing.id)
+        .run();
+    }
+    return existing;
+  }
 
   const type = loanId ? "loan" : itemId ? "item" : "admin";
   return env.DB.prepare(
-    `INSERT INTO conversations (loan_id, item_id, participant1_id, participant2_id, type)
-     VALUES (?, ?, ?, ?, ?)
-     RETURNING id, loan_id, item_id, participant1_id, participant2_id, created_at, updated_at`,
+    `INSERT INTO conversations (loan_id, item_id, request_id, participant1_id, participant2_id, type)
+     VALUES (?, ?, ?, ?, ?, ?)
+     RETURNING id, loan_id, item_id, request_id, type, participant1_id, participant2_id, created_at, updated_at`,
   )
-    .bind(loanId, itemId, p1, p2, type)
+    .bind(loanId, itemId, requestId, p1, p2, type)
     .first();
 }
 
@@ -727,6 +845,13 @@ export default {
         )
           .bind(fullName, email, hash)
           .first();
+
+        // Automatically open a direct support thread with an admin so admins
+        // can message every registered user immediately.
+        const admin = await env.DB.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").first();
+        if (admin && admin.id !== user.id) {
+          await getOrCreateConversation(env, { userId1: user.id, userId2: admin.id });
+        }
 
         const { accessToken, refreshToken } = await issueSession(env, user);
         return jsonResponse(
@@ -1274,6 +1399,19 @@ export default {
 
         if (path === "/api/admin/support-chats" && method === "GET") {
           const p = pageParams(url, 20);
+          // Ensure every registered regular user has an admin support thread so
+          // newly created IDs are immediately reachable in Support Chats.
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO conversations (participant1_id, participant2_id, type)
+             SELECT CASE WHEN ? < u.id THEN ? ELSE u.id END,
+                    CASE WHEN ? < u.id THEN u.id ELSE ? END,
+                    'admin'
+               FROM users u
+              WHERE u.role <> 'admin'`,
+          )
+            .bind(actor.id, actor.id, actor.id, actor.id)
+            .run();
+
           const countRow = await env.DB.prepare(
             `SELECT COUNT(*) AS total
                FROM conversations c
@@ -1282,10 +1420,12 @@ export default {
               WHERE p1.role = 'admin' OR p2.role = 'admin'`,
           ).first();
           const { results } = await env.DB.prepare(
-            `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+            `SELECT c.id, c.loan_id, c.item_id, c.request_id, c.type, c.created_at, c.updated_at,
                     nu.id AS participant_id,
                     nu.full_name AS participant_name,
+                    nu.email AS participant_email,
                     nu.avatar AS participant_avatar,
+                    nu.role AS participant_role,
                     (SELECT m.text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
                     (SELECT m.created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at,
                     (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id = nu.id AND m.is_read = 0) AS unread_count
@@ -1294,16 +1434,30 @@ export default {
                JOIN users p2 ON p2.id = c.participant2_id
                JOIN users nu ON nu.id = CASE WHEN p1.role = 'admin' THEN c.participant2_id ELSE c.participant1_id END
               WHERE p1.role = 'admin' OR p2.role = 'admin'
-              ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
+              ORDER BY CASE WHEN last_message_at IS NULL THEN 1 ELSE 0 END ASC,
+                       COALESCE(last_message_at, c.updated_at) DESC,
+                       c.id DESC
               LIMIT ? OFFSET ?`,
           )
             .bind(p.limit, p.offset)
             .all();
+          const formatted = results.map((r) => normalizeConversation(r, true));
           return jsonResponse(
-            { success: true, ...paginated("conversations", results, countRow.total, p) },
+            { success: true, ...paginated("conversations", formatted, countRow.total, p) },
             200,
             cors,
           );
+        }
+
+        if (path === "/api/admin/support-chats" && method === "POST") {
+          const body = await readBody(request);
+          const targetId = parseId(body.user_id ?? body.participant_id, "user id");
+          if (targetId === actor.id) throw new HttpError("You cannot chat with yourself", 400);
+          const target = await env.DB.prepare("SELECT id, role FROM users WHERE id = ?").bind(targetId).first();
+          if (!target) throw new HttpError("User not found", 404);
+          const conv = await getOrCreateConversation(env, { userId1: actor.id, userId2: target.id });
+          const full = await findConversationForViewer(env, conv.id, actor.id);
+          return jsonResponse({ success: true, conversation: full }, 201, cors);
         }
 
         m = path.match(/^\/api\/admin\/support-chats\/([^/]+)\/messages$/);
@@ -2185,10 +2339,12 @@ export default {
             .bind(user.id, user.id)
             .first();
           const { results } = await env.DB.prepare(
-            `SELECT c.id, c.loan_id, c.item_id, c.created_at, c.updated_at,
+            `SELECT c.id, c.loan_id, c.item_id, c.request_id, c.type,
+                    c.participant1_id, c.participant2_id, c.created_at, c.updated_at,
                     CASE WHEN c.participant1_id = ? THEN c.participant2_id ELSE c.participant1_id END AS participant_id,
                     peer.full_name AS participant_name,
                     peer.avatar AS participant_avatar,
+                    peer.role AS participant_role,
                     COALESCE(i.id, li.id) AS item_id,
                     COALESCE(i.title, li.title) AS item_title,
                     (SELECT m.text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
@@ -2205,8 +2361,15 @@ export default {
           )
             .bind(user.id, user.id, user.id, user.id, user.id, p.limit, p.offset)
             .all();
+          const conversations = await Promise.all(
+            results.map(async (r) => {
+              const canSend = await canSendInConversation(env, r, user);
+              const { participant1_id: _p1, participant2_id: _p2, ...cleanRow } = r;
+              return normalizeConversation(cleanRow, canSend);
+            }),
+          );
           return jsonResponse(
-            { success: true, ...paginated("conversations", results, countRow.total, p) },
+            { success: true, ...paginated("conversations", conversations, countRow.total, p) },
             200,
             cors,
           );
@@ -2254,6 +2417,9 @@ export default {
             body.loan_id !== undefined && body.loan_id !== null ? parseId(body.loan_id, "loan id") : null;
           const itemId =
             body.item_id !== undefined && body.item_id !== null ? parseId(body.item_id, "item id") : null;
+          const requestId =
+            body.request_id !== undefined && body.request_id !== null ? parseId(body.request_id, "request id") : null;
+          const involvesAdmin = user.role === "admin" || participant.role === "admin";
 
           let conv;
           if (loanId) {
@@ -2266,20 +2432,45 @@ export default {
             if (!parties.includes(participantId)) {
               throw new HttpError("You can only chat with the borrower or owner of this loan", 400);
             }
-            if (!CHAT_STAGES.includes(loan.stage)) {
+            if (!involvesAdmin && !CHAT_STAGES.includes(loan.stage)) {
               throw new HttpError(`Chat is not available while this loan is ${loan.stage.replace("_", " ")}`, 403);
             }
             const otherUserId = userIsParty ? parties.find((id) => id !== user.id) : participantId;
             conv = await getOrCreateConversation(env, { loanId, userId1: user.id, userId2: otherUserId });
-          } else if (itemId) {
-            const item = await env.DB.prepare("SELECT id, owner_id FROM items WHERE id = ?").bind(itemId).first();
+          } else if (itemId || requestId) {
+            let resolvedItemId = itemId;
+            if (!resolvedItemId && requestId) {
+              const reqRow = await env.DB.prepare("SELECT item_id FROM borrow_requests WHERE id = ?").bind(requestId).first();
+              if (!reqRow) throw new HttpError("Request not found", 404);
+              resolvedItemId = reqRow.item_id;
+            }
+            const item = await env.DB.prepare("SELECT id, owner_id FROM items WHERE id = ?").bind(resolvedItemId).first();
             if (!item) throw new HttpError("Item not found", 404);
             if (item.owner_id !== user.id && item.owner_id !== participantId && user.role !== "admin") {
-              throw new HttpError("You can only chat about an item you own or want to borrow", 403);
+              throw new HttpError("You can only chat about an item during a borrow request or loan", 403);
             }
-            conv = await getOrCreateConversation(env, { itemId, userId1: user.id, userId2: participantId });
+            if (!involvesAdmin) {
+              const allowed = await hasActiveBorrowScope(env, {
+                userId1: user.id,
+                userId2: participantId,
+                itemId: resolvedItemId,
+                requestId,
+              });
+              if (!allowed) {
+                throw new HttpError(
+                  "Users can only chat during an active borrow request or loan",
+                  403,
+                );
+              }
+            }
+            conv = await getOrCreateConversation(env, {
+              itemId: resolvedItemId,
+              requestId,
+              userId1: user.id,
+              userId2: participantId,
+            });
           } else {
-            if (user.role !== "admin" && participant.role !== "admin") {
+            if (!involvesAdmin) {
               throw new HttpError("Direct chat is only available between a user and an admin", 403);
             }
             conv = await getOrCreateConversation(env, { userId1: user.id, userId2: participantId });
@@ -2321,12 +2512,14 @@ export default {
           }
 
           if (method === "POST") {
-            if (conv.loan_id) {
-              await markOverdueLoans(env);
-              const loan = await findLoanById(env, conv.loan_id);
-              if (loan && !CHAT_STAGES.includes(loan.stage)) {
-                throw new HttpError(`Chat is closed because this loan is ${loan.stage.replace("_", " ")}`, 403);
-              }
+            const canSend = await canSendInConversation(env, conv, user);
+            if (!canSend) {
+              throw new HttpError(
+                conv.loan_id
+                  ? "Chat is closed because this loan is no longer active"
+                  : "Users can only chat during an active borrow request or loan",
+                403,
+              );
             }
             const body = await readBody(request);
             const text = String(body.text ?? "").trim();

@@ -30,10 +30,15 @@ class ChatService {
   Future<ConversationModel> startItemConversation({
     required int participantId,
     required int itemId,
+    int? requestId,
   }) async {
     final response = await _apiClient.post(
       AppConstants.chatsEndpoint,
-      body: {'participant_id': participantId, 'item_id': itemId},
+      body: {
+        'participant_id': participantId,
+        'item_id': itemId,
+        if (requestId != null) 'request_id': requestId,
+      },
     );
     return ConversationModel.fromJson(
       Map<String, dynamic>.from(response['conversation'] as Map),

@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     id SERIAL PRIMARY KEY,
     loan_id INTEGER REFERENCES loans(id) ON DELETE SET NULL,
     item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    request_id INTEGER REFERENCES borrow_requests(id) ON DELETE SET NULL,
     participant1_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     participant2_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -48,6 +49,8 @@ CREATE TABLE IF NOT EXISTS conversations (
         (loan_id IS NULL AND item_id IS NULL)
     )
 );
+
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS request_id INTEGER REFERENCES borrow_requests(id) ON DELETE SET NULL;
 
 -- Partial unique indexes: a plain UNIQUE(loan_id, participant1_id, participant2_id)
 -- would NOT stop duplicates because NULL never equals NULL in PostgreSQL.

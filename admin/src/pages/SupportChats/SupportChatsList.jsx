@@ -9,7 +9,7 @@ import usePagination from "../../hooks/usePagination";
 import useApi from "../../hooks/useApi";
 import { listSupportChats } from "../../api/chats";
 import { buildQuery } from "../../utils/helpers";
-import { formatNumber, timeAgo, truncate } from "../../utils/format";
+import { formatMessageTime, formatNumber, timeAgo, truncate } from "../../utils/format";
 import styles from "../../styles/pages.module.css";
 
 // Support threads only: conversations where an admin takes part.
@@ -35,6 +35,9 @@ export default function SupportChatsList() {
       (!term ||
         String(row.participant_name || "")
           .toLowerCase()
+          .includes(term) ||
+        String(row.participant_email || "")
+          .toLowerCase()
           .includes(term)) &&
       (!unreadOnly || row.unread_count > 0),
   );
@@ -46,7 +49,7 @@ export default function SupportChatsList() {
           <h1 className={styles["page-title"]}>Support chats</h1>
           <p className={styles["page-subtitle"]}>
             {data
-              ? `${formatNumber(data.total)} conversations with admins`
+              ? `${formatNumber(data.total)} registered user chats with admin (open anytime)`
               : "Loading conversations…"}
           </p>
         </div>
@@ -93,7 +96,9 @@ export default function SupportChatsList() {
             render: (row) => (
               <div className="row" style={{ gap: 10 }}>
                 <Thumb src={row.participant_avatar} alt={row.participant_name} />
-                <CellMain>{row.participant_name}</CellMain>
+                <CellMain sub={row.participant_email || undefined}>
+                  {row.participant_name}
+                </CellMain>
               </div>
             ),
           },
@@ -111,8 +116,14 @@ export default function SupportChatsList() {
           {
             key: "last_message_at",
             label: "Last activity",
-            render: (row) =>
-              timeAgo(row.last_message_at || row.updated_at),
+            render: (row) => {
+              const ts = row.last_message_at || row.updated_at;
+              return (
+                <span title={formatMessageTime(ts)}>
+                  {formatMessageTime(ts)} · {timeAgo(ts)}
+                </span>
+              );
+            },
           },
           {
             key: "unread_count",

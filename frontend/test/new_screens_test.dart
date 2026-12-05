@@ -11,10 +11,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:borrowcircle/core/constants/app_constants.dart';
 import 'package:borrowcircle/core/network/api_client.dart';
 import 'package:borrowcircle/data/models/auth_response.dart';
+import 'package:borrowcircle/data/models/conversation_model.dart';
 import 'package:borrowcircle/data/models/group_model.dart';
 import 'package:borrowcircle/data/models/item_model.dart';
 import 'package:borrowcircle/data/models/loan_charges_model.dart';
 import 'package:borrowcircle/data/models/loan_model.dart';
+import 'package:borrowcircle/data/models/message_model.dart';
 import 'package:borrowcircle/data/models/paged.dart';
 import 'package:borrowcircle/data/models/request_model.dart';
 import 'package:borrowcircle/data/models/review_model.dart';
@@ -27,6 +29,8 @@ import 'package:borrowcircle/data/repositories/loan_repository.dart';
 import 'package:borrowcircle/data/repositories/request_repository.dart';
 import 'package:borrowcircle/data/repositories/review_repository.dart';
 import 'package:borrowcircle/data/repositories/review_repository_impl.dart';
+import 'package:borrowcircle/data/services/chat_service.dart';
+import 'package:borrowcircle/presentation/screens/chat_page.dart';
 import 'package:borrowcircle/presentation/screens/choose_group_screen.dart';
 import 'package:borrowcircle/presentation/screens/join_group_screen.dart';
 import 'package:borrowcircle/presentation/screens/legal_screen.dart';
@@ -37,7 +41,9 @@ import 'package:borrowcircle/presentation/screens/review_screen.dart';
 import 'package:borrowcircle/presentation/screens/reviews_screen.dart';
 import 'package:borrowcircle/presentation/screens/saved_items_screen.dart';
 import 'package:borrowcircle/presentation/theme/app_theme.dart';
+import 'package:borrowcircle/presentation/utils/format.dart';
 import 'package:borrowcircle/presentation/utils/receipt_export_service.dart';
+import 'package:borrowcircle/presentation/widgets/chat_input_field.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/favorites_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/group_viewmodel.dart';
@@ -832,5 +838,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Download PDF'), findsOneWidget);
     expect(find.text('Receipt'), findsOneWidget);
+  });
+
+  test('Fmt.parseDateTime, MessageModel, and ConversationModel treat SQLite naive timestamps as UTC', () {
+    const sqliteUtc = '2026-12-05 03:00:00';
+    final expectedUtc = DateTime.utc(2026, 12, 5, 3, 0, 0);
+
+    final parsed = Fmt.parseDateTime(sqliteUtc);
+    expect(parsed, expectedUtc);
+    expect(parsed?.isUtc, isTrue);
+
+    final msg = MessageModel.fromJson({
+      'id': 1,
+      'conversation_id': 2,
+      'sender_id': 3,
+      'text': 'Hello',
+      'created_at': sqliteUtc,
+      'is_read': 0,
+    });
+    expect(msg.sentAt, expectedUtc);
+    expect(msg.sentAt.isUtc, isTrue);
+
+    final conv = ConversationModel.fromJson({
+      'id': 2,
+      'participant_id': 1,
+      'participant_name': 'Admin',
+      'participant_role': 'admin',
+      'type': 'admin',
+      'can_send': true,
+      'last_message_at': sqliteUtc,
+    });
+    expect(conv.lastMessageAt, expectedUtc);
+    expect(conv.lastMessageAt?.isUtc, isTrue);
+    expect(conv.isAdminChat, isTrue);
+  });
+
+  testWidgets('ChatPage locks input for closed user chat but keeps Admin chat open', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final mockChatService = ChatService(
+      ApiClient(
+        MockClient((_) async => http.Response(jsonEncode({'messages': []}), 200)),
+        prefs,
+      ),
+    );
+    const me = UserModel(id: 2, fullName: 'Nabin', email: 'n@beds.ac.uk');
+    final authVm = AuthViewModel(_FakeAuthRepo(me));
+    await authVm.tryAutoLogin();
+
+    const closedUserConv = ConversationModel(
+      id: 10,
+      participantId: 3,
+      participantName: 'Melan',
+      participantRole: 'user',
+      itemId: 5,
+      type: 'item',
+      canSend: false,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: authVm),
+          Provider<ChatService>.value(value: mockChatService),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const ChatPage(conversation: closedUserConv),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatInputField), findsNothing);
+    expect(
+      find.text(
+        'Chat is only available during an active borrow request or loan.',
+      ),
+      findsOneWidget,
+    );
+
+    const adminConv = ConversationModel(
+      id: 11,
+      participantId: 1,
+      participantName: 'Admin',
+      participantRole: 'admin',
+      type: 'admin',
+      canSend: true,
+    );
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: authVm),
+          Provider<ChatService>.value(value: mockChatService),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const ChatPage(conversation: adminConv),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatInputField), findsOneWidget);
   });
 }

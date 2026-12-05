@@ -10,6 +10,8 @@ import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/conversation_viewmodel.dart';
 import '../viewmodels/favorites_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
+import '../viewmodels/loan_viewmodel.dart';
+import '../viewmodels/request_viewmodel.dart';
 import '../viewmodels/review_viewmodel.dart';
 import '../viewmodels/group_viewmodel.dart';
 import './add_item_screen.dart';
@@ -290,7 +292,19 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     }
 
     final favorites = context.watch<FavoritesViewModel>();
+    final requests = context.watch<RequestViewModel>();
+    final loans = context.watch<LoanViewModel>();
     final isFav = favorites.isFavorite(item.id);
+    final canBorrowChat =
+        me?.role == 'admin' ||
+        loans.activeBorrowing.any((l) => l.itemId == item.id) ||
+        loans.activeLending.any((l) => l.itemId == item.id) ||
+        requests.sent.any(
+          (r) => r.itemId == item.id && (r.isPending || r.isApproved),
+        ) ||
+        requests.received.any(
+          (r) => r.itemId == item.id && (r.isPending || r.isApproved),
+        );
 
     return Scaffold(
       body: SafeArea(
@@ -531,7 +545,18 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: _startingChat ? null : _messageOwner,
+                            onPressed: _startingChat
+                                ? null
+                                : () {
+                                    if (!canBorrowChat) {
+                                      showSnack(
+                                        context,
+                                        'User-to-user chat is only available during an active borrow request or loan.',
+                                      );
+                                      return;
+                                    }
+                                    _messageOwner();
+                                  },
                             icon: _startingChat
                                 ? const SizedBox(
                                     height: 18,
@@ -540,7 +565,12 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : const Icon(Icons.message_outlined, size: 18),
+                                : Icon(
+                                    canBorrowChat
+                                        ? Icons.message_outlined
+                                        : Icons.lock_outline,
+                                    size: 18,
+                                  ),
                             label: const Text('Message'),
                           ),
                         ),

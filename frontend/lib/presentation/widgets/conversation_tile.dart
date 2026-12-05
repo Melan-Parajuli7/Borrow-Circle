@@ -28,13 +28,14 @@ class ConversationTile extends StatelessWidget {
   /// "hh:mm" for today, otherwise "d/M".
   static String _formatTime(DateTime? time) {
     if (time == null) return '';
+    final local = time.toLocal();
     final now = DateTime.now();
-    if (time.year == now.year &&
-        time.month == now.month &&
-        time.day == now.day) {
-      return '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    if (local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day) {
+      return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
     }
-    return '${time.day}/${time.month}';
+    return '${local.day}/${local.month}';
   }
 
   @override

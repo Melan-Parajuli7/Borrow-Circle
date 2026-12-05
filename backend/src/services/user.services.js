@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/user.models");
+const Chat = require("../models/chat.models");
 const RefreshToken = require("../models/refreshToken.model");
 const AppError = require("../utils/appError");
 const {
@@ -79,6 +80,10 @@ const register = async ({ full_name, email, password } = {}) => {
   try {
     // role is never read from the request, so everyone starts as 'user'
     const user = await User.create({ full_name, email, password: hashed });
+    const admin = await User.findByRole("admin");
+    if (admin && admin.id !== user.id) {
+      await Chat.getOrCreateConversation({ userId1: user.id, userId2: admin.id });
+    }
     return issueTokens(user);
   } catch (err) {
     if (err.code === "23505")

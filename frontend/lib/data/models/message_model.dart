@@ -1,3 +1,5 @@
+import '../../presentation/utils/format.dart';
+
 /// A message returned by the BorrowCircle chat API.
 class MessageModel {
   const MessageModel({
@@ -34,8 +36,8 @@ class MessageModel {
       senderId: number(field('senderId', 'sender_id')),
       text: json['text'] as String? ?? '',
       sentAt:
-          DateTime.tryParse(
-            '${json['createdAt'] ?? json['created_at'] ?? json['sentAt']}',
+          Fmt.parseDateTime(
+            json['createdAt'] ?? json['created_at'] ?? json['sentAt'],
           ) ??
           DateTime.now(),
       senderName: field('senderName', 'sender_name') as String? ?? '',

@@ -87,8 +87,13 @@ exports.deleteReview = asyncHandler(async (req, res) => {
 // ---- support chats ----
 
 exports.getSupportChats = asyncHandler(async (req, res) => {
-  const result = await AdminService.getSupportChats(req.query);
+  const result = await AdminService.getSupportChats(req.query, req.user);
   res.json({ success: true, ...result });
+});
+
+exports.startSupportChat = asyncHandler(async (req, res) => {
+  const conversation = await AdminService.startSupportChat(req.user, req.body);
+  res.status(201).json({ success: true, conversation });
 });
 
 exports.getSupportChatMessages = asyncHandler(async (req, res) => {

@@ -331,47 +331,8 @@ class LoanCard extends StatelessWidget {
   void _open(BuildContext context, Widget page) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => page));
 
-  Future<void> _showReceipt(BuildContext context) async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Digital return certificate'),
-        content: SingleChildScrollView(
-          child: Text(
-            ReceiptExportService.receiptText(loan),
-            style: const TextStyle(height: 1.5),
-          ),
-        ),
-        actions: [
-          FilledButton.icon(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await ReceiptExportService.downloadReturnPdfWithFeedback(
-                context,
-                loan,
-              );
-            },
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-            label: const Text('Download PDF'),
-          ),
-          TextButton(
-            onPressed: () async {
-              await ReceiptExportService.copy(loan);
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (context.mounted) {
-                showSnack(context, 'Receipt copied to clipboard');
-              }
-            },
-            child: const Text('Copy receipt'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
+  Future<void> _showReceipt(BuildContext context) =>
+      ReceiptExportService.showCertificateDialog(context, loan);
 
   @override
   Widget build(BuildContext context) {

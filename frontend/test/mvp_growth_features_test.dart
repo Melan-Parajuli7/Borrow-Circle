@@ -13,11 +13,16 @@ import 'package:borrowcircle/data/models/user_model.dart';
 import 'package:borrowcircle/data/repositories/item_repository.dart';
 import 'package:borrowcircle/data/services/community_service.dart';
 import 'package:borrowcircle/data/services/offline_cache_service.dart';
+import 'package:borrowcircle/presentation/screens/auth_screen.dart';
+import 'package:borrowcircle/presentation/screens/splash_screen.dart';
 import 'package:borrowcircle/presentation/screens/wanted_board_screen.dart';
 import 'package:borrowcircle/presentation/utils/notification_generator.dart';
+import 'package:borrowcircle/presentation/utils/receipt_export_service.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/community_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/fingerprint_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/item_viewmodel.dart';
+import 'package:borrowcircle/data/repositories/fingerprint_repository.dart';
 import 'package:borrowcircle/presentation/widgets/trust_dispute_widgets.dart';
 import 'package:borrowcircle/data/models/auth_response.dart';
 import 'package:borrowcircle/data/repositories/auth_repository.dart';
@@ -182,6 +187,25 @@ class _FakeAuthRepo implements AuthRepository {
   }) async => currentUser!;
 }
 
+class _SpyFingerprintRepo implements FingerprintRepository {
+  int authCalls = 0;
+
+  @override
+  Future<bool> authenticate() async {
+    authCalls++;
+    return true;
+  }
+
+  @override
+  Future<bool> canAuthenticate() async => true;
+
+  @override
+  Future<bool> isEnabled() async => true;
+
+  @override
+  Future<void> setEnabled(bool enabled) async {}
+}
+
 class _StubCommunityService extends CommunityService {
   _StubCommunityService(super.apiClient);
 
@@ -318,5 +342,79 @@ void main() {
 
     expect(find.text('95 / 100'), findsOneWidget);
     expect(find.text('Need Multimeter for Lab'), findsOneWidget);
+  });
+
+  testWidgets('SplashScreen goes to AuthScreen without auto-triggering fingerprint', (
+    tester,
+  ) async {
+    final fpRepo = _SpyFingerprintRepo();
+    final fpVm = FingerprintViewModel(fpRepo);
+    final auth = AuthViewModel(_FakeAuthRepo());
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: auth),
+          ChangeNotifierProvider.value(value: fpVm),
+        ],
+        child: const MaterialApp(home: SplashScreen()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
+    expect(fpRepo.authCalls, 0);
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.text('Use fingerprint'), findsOneWidget);
+  });
+
+  testWidgets('ReceiptExportService.showCertificateDialog renders rich dynamic receipt UI', (
+    tester,
+  ) async {
+    const loan = LoanModel(
+      id: 4,
+      requestId: 1,
+      itemId: 2,
+      borrowerId: 3,
+      ownerId: 4,
+      startDate: '2026-12-06',
+      endDate: '2026-12-10',
+      status: 'returned',
+      stage: 'returned',
+      itemTitle: 'Classic 350 bullet',
+      borrowerName: 'Nabin Dhakal',
+      ownerName: 'Melan Parajuli',
+      depositAmount: 5000,
+      rentalDays: 5,
+      rentalTotal: 8000,
+      insuranceAmount: 10000,
+      rentalPaid: true,
+      insurancePaid: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () => ReceiptExportService.showCertificateDialog(ctx, loan),
+              child: const Text('Open receipt'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open receipt'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('BorrowCircle'), findsOneWidget);
+    expect(find.text('VERIFIED RETURN'), findsOneWidget);
+    expect(find.text('BC1004'), findsOneWidget);
+    expect(find.text('Loan Summary'), findsOneWidget);
+    expect(find.text('Deposit & Charges'), findsOneWidget);
+    expect(find.text('Classic 350 bullet'), findsOneWidget);
+    expect(find.text('Download PDF'), findsOneWidget);
+    expect(find.text('Copy'), findsOneWidget);
   });
 }

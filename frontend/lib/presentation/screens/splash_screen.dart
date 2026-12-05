@@ -44,14 +44,11 @@ class _SplashScreenState extends State<SplashScreen> {
       await fingerprintViewModel.load();
       if (!mounted) return;
       if (fingerprintViewModel.enabled) {
-        final unlocked = await fingerprintViewModel.authenticate();
-        if (!mounted) return;
+        // Go to the Login screen without auto-triggering the biometric dialog;
+        // fingerprint authentication opens only when the user taps "Use fingerprint".
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
-            builder: (_) =>
-                unlocked ? const HomeScreen() : const AuthScreen(),
-          ),
+          MaterialPageRoute(builder: (_) => const AuthScreen()),
         );
         return;
       }

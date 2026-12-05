@@ -59,6 +59,339 @@ class ReceiptExportService {
     await Clipboard.setData(ClipboardData(text: receiptText(loan)));
   }
 
+  /// Displays a styled in-app Digital Return Certificate dialog matching the
+  /// downloadable PDF layout 1:1.
+  static Future<void> showCertificateDialog(
+    BuildContext context,
+    LoanModel loan,
+  ) async {
+    final scheme = Theme.of(context).colorScheme;
+    final serial = Fmt.loanCode(loan.id);
+    final handedOver = loan.handedOverAt != null
+        ? Fmt.day(loan.handedOverAt!.toLocal().toIso8601String())
+        : 'Not recorded';
+    final returned = loan.returnedAt != null
+        ? Fmt.day(loan.returnedAt!.toLocal().toIso8601String())
+        : 'Not recorded';
+    final issuedOn = Fmt.day(DateTime.now().toIso8601String());
+    final depositStatus = loan.depositForfeited
+        ? 'Forfeited'
+        : (loan.depositRefunded
+              ? 'Refunded'
+              : (loan.depositPaid ? 'Held (Refund pending)' : 'Unpaid'));
+    final depositColor = loan.depositForfeited
+        ? scheme.error
+        : (loan.depositRefunded ? const Color(0xFF0F766E) : scheme.onSurfaceVariant);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Teal header banner (mirrors the PDF header)
+                Container(
+                  color: const Color(0xFF0F766E),
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'BorrowCircle',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Digital Return Certificate & Receipt',
+                              style: TextStyle(
+                                color: Color(0xFFE6F5F3),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            serial,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              loan.isReturned ? 'VERIFIED RETURN' : 'LOAN RECEIPT',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Status banner (mirrors PDF status summary box)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: loan.depositForfeited
+                              ? scheme.errorContainer
+                              : const Color(0xFFE8F5F3),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: loan.depositForfeited
+                                ? scheme.error.withValues(alpha: 0.35)
+                                : const Color(0xFFB3D9D1),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              loan.isReturned
+                                  ? 'Return Completed Successfully'
+                                  : 'Active Loan Certificate',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                                color: loan.depositForfeited
+                                    ? scheme.onErrorContainer
+                                    : const Color(0xFF0F766E),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Serial: $serial · Issued: $issuedOn',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: loan.depositForfeited
+                                    ? scheme.onErrorContainer
+                                    : const Color(0xFF33474D),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Section 1: Loan Summary
+                      Text(
+                        'Loan Summary',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const Divider(height: 14),
+                      _certRow(
+                        context,
+                        'Item',
+                        loan.itemTitle.isEmpty ? 'Campus item' : loan.itemTitle,
+                      ),
+                      _certRow(context, 'Borrower', loan.borrowerName),
+                      _certRow(context, 'Owner / Lender', loan.ownerName),
+                      _certRow(
+                        context,
+                        'Loan Period',
+                        Fmt.range(loan.startDate, loan.endDate),
+                      ),
+                      _certRow(context, 'Handover Date', handedOver),
+                      _certRow(context, 'Returned Date', returned),
+
+                      const SizedBox(height: 14),
+                      // Section 2: Deposit & Charges
+                      Text(
+                        'Deposit & Charges',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const Divider(height: 14),
+                      if (!loan.hasCharges && loan.lateFee <= 0)
+                        Text(
+                          'Free campus loan - no deposit, rental, or insurance fees.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        )
+                      else ...[
+                        _certRow(
+                          context,
+                          'Deposit (Refundable)',
+                          '${Fmt.money(loan.depositAmount)} ($depositStatus)',
+                          valueColor: depositColor,
+                        ),
+                        if (loan.rentalTotal > 0)
+                          _certRow(
+                            context,
+                            'Rental (${Fmt.daysText(loan.rentalDays)})',
+                            '${Fmt.money(loan.rentalTotal)} (${loan.rentalPaid ? 'Paid' : 'Unpaid'})',
+                          ),
+                        if (loan.insuranceAmount > 0)
+                          _certRow(
+                            context,
+                            'Insurance',
+                            '${Fmt.money(loan.insuranceAmount)} (${loan.insurancePaid ? 'Paid' : 'Unpaid'})',
+                          ),
+                        if (loan.lateFee > 0)
+                          _certRow(
+                            context,
+                            'Late Fee (${loan.lateDays}d)',
+                            Fmt.money(loan.lateFee),
+                            valueColor: scheme.error,
+                          ),
+                        _certRow(
+                          context,
+                          'Total Charges',
+                          Fmt.money(loan.totalCharges + loan.lateFee),
+                          boldValue: true,
+                        ),
+                        if (loan.refundReference != null &&
+                            loan.refundReference!.isNotEmpty)
+                          _certRow(
+                            context,
+                            'Refund Reference',
+                            loan.refundReference!,
+                          ),
+                      ],
+                      const SizedBox(height: 14),
+                      Text(
+                        'This BorrowCircle certificate verifies item return and deposit settlement.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Clean aligned actions
+                      PrimaryButton(
+                        text: 'Download PDF',
+                        icon: Icons.picture_as_pdf_outlined,
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await downloadReturnPdfWithFeedback(context, loan);
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () async {
+                                await copy(loan);
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (context.mounted) {
+                                  showSnack(context, 'Receipt copied to clipboard');
+                                }
+                              },
+                              icon: const Icon(Icons.copy_outlined, size: 17),
+                              label: const Text('Copy'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Close'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static Widget _certRow(
+    BuildContext context,
+    String label,
+    String value, {
+    Color? valueColor,
+    bool boldValue = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 118,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '-' : value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: boldValue ? FontWeight.w800 : FontWeight.w600,
+                color: valueColor ?? scheme.onSurface,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Generates a valid PDF 1.4 digital return certificate for [loan].
   static Uint8List buildReturnPdfBytes(LoanModel loan) {
     final buf = StringBuffer();
@@ -137,7 +470,7 @@ class ReceiptExportService {
       ('Item', loan.itemTitle.isEmpty ? 'Campus item' : loan.itemTitle),
       ('Borrower', loan.borrowerName.isEmpty ? '-' : loan.borrowerName),
       ('Owner / Lender', loan.ownerName.isEmpty ? '-' : loan.ownerName),
-      ('Loan Period', '${loan.startDate} to ${loan.endDate}'),
+      ('Loan Period', Fmt.range(loan.startDate, loan.endDate)),
       ('Handover Date', handedOver),
       ('Returned Date', returned),
     ];
@@ -176,9 +509,11 @@ class ReceiptExportService {
       );
       y -= 24;
     } else {
-      final depositStatus = loan.depositRefunded
-          ? 'Refunded'
-          : (loan.depositPaid ? 'Paid (Refund pending)' : 'Unpaid');
+      final depositStatus = loan.depositForfeited
+          ? 'Forfeited (Late return policy)'
+          : (loan.depositRefunded
+                ? 'Refunded'
+                : (loan.depositPaid ? 'Paid (Refund pending)' : 'Unpaid'));
       final moneyRows = <(String, String)>[
         ('Deposit (Refundable)', '${Fmt.money(loan.depositAmount)} ($depositStatus)'),
         if (loan.rentalTotal > 0)
@@ -191,7 +526,12 @@ class ReceiptExportService {
             'Insurance',
             '${Fmt.money(loan.insuranceAmount)} (${loan.insurancePaid ? 'Paid' : 'Unpaid'})',
           ),
-        ('Total Charges', Fmt.money(loan.totalCharges)),
+        if (loan.lateFee > 0)
+          (
+            'Late Fee (${loan.lateDays}d overdue)',
+            Fmt.money(loan.lateFee),
+          ),
+        ('Total Charges', Fmt.money(loan.totalCharges + loan.lateFee)),
         if (loan.refundReference != null && loan.refundReference!.isNotEmpty)
           ('Refund Reference', loan.refundReference!),
       ];

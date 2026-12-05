@@ -36,6 +36,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    packaging {
+        jniLibs {
+            // Keep native libraries uncompressed so Android can page-align 16 KB ELF segments where supported.
+            useLegacyPackaging = false
+        }
+    }
 }
 
 kotlin {

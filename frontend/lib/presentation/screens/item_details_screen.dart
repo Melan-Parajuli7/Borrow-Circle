@@ -339,6 +339,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                     const SizedBox(height: 16),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
                         PillTag(
                           text: item.isGroupItem ? 'Group item' : 'Peer item',
@@ -357,6 +358,17 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                               ? scheme.primary
                               : scheme.onTertiaryContainer,
                         ),
+                        if (item.isExamEssential)
+                          const PillTag(
+                            text: 'Exam essential',
+                            icon: Icons.school_outlined,
+                          ),
+                        if (item.minBorrowerRating > 0)
+                          PillTag(
+                            text:
+                                'Min ${item.minBorrowerRating.toStringAsFixed(1)} \u2605',
+                            icon: Icons.shield_outlined,
+                          ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -370,7 +382,13 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      item.category ?? 'Other',
+                      [
+                        item.category ?? 'Other',
+                        if (item.pickupZone != null && item.pickupZone!.isNotEmpty)
+                          'Pickup: ${item.pickupZone}',
+                        if (item.borrowCount > 0)
+                          'Borrowed ${item.borrowCount}x',
+                      ].join(' \u00b7 '),
                       style: TextStyle(
                         fontSize: 16,
                         color: scheme.onSurfaceVariant,

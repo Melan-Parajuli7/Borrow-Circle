@@ -10,6 +10,7 @@ import '../../core/constants/app_static.dart';
 import '../utils/validators.dart';
 import '../widgets/app_widgets.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/community_viewmodel.dart';
 import '../viewmodels/favorites_viewmodel.dart';
 import '../viewmodels/group_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
@@ -23,6 +24,7 @@ import './my_listings_screen.dart';
 import './loans_screen.dart';
 import './reviews_screen.dart';
 import './saved_items_screen.dart';
+import './wanted_board_screen.dart';
 
 // =====================================================================
 //  PROFILE SCREEN
@@ -40,6 +42,28 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   void _open(BuildContext context, Widget page) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+
+  Future<void> _uploadStudentId(BuildContext context) async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1400,
+      imageQuality: 85,
+    );
+    if (picked == null || !context.mounted) return;
+    final community = context.read<CommunityViewModel>();
+    final updated = await community.submitStudentId(picked.path);
+    if (!context.mounted) return;
+    if (updated != null) {
+      context.read<AuthViewModel>().setUser(updated);
+      showSnack(context, 'Student ID uploaded for admin verification.');
+    } else {
+      showSnack(
+        context,
+        community.actionError ?? 'Could not upload Student ID',
+        isError: true,
+      );
+    }
+  }
 
   void _showHelp(BuildContext context) {
     showDialog(
@@ -163,7 +187,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Center(child: PillTag(text: 'Verified student')),
+                Center(
+                  child: PillTag(
+                    text: user.isStudentVerified
+                        ? 'Student ID verified'
+                        : (user.studentIdStatus == 'pending'
+                              ? 'Student ID pending review'
+                              : 'Campus email verified'),
+                    icon: user.isStudentVerified
+                        ? Icons.verified
+                        : Icons.verified_outlined,
+                  ),
+                ),
+                if (user.isBanned || user.overdueStrikes > 0) ...[
+                  const SizedBox(height: 10),
+                  InfoBanner(
+                    icon: Icons.warning_amber_rounded,
+                    text: user.isBanned
+                        ? 'Account restricted (${user.banReason ?? 'late return strikes'}). Contact admin.'
+                        : '${user.overdueStrikes} late-return strike${user.overdueStrikes == 1 ? '' : 's'} (3 strikes restrict borrowing).',
+                    bg: scheme.errorContainer,
+                    fg: scheme.onErrorContainer,
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Center(
                   child: Text(
@@ -346,6 +392,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       icon: Icons.calendar_month_outlined,
                       title: 'Loan calendar',
                       onTap: () => _open(context, const CalendarScreen()),
+                    ),
+                    _MenuRow(
+                      icon: Icons.campaign_outlined,
+                      title: 'Campus Wanted Board',
+                      onTap: () => _open(context, const WantedBoardScreen()),
+                    ),
+                    _MenuRow(
+                      icon: Icons.badge_outlined,
+                      title: 'Student ID verification',
+                      trailing: AppStatic.pretty(user.studentIdStatus),
+                      onTap: () => _uploadStudentId(context),
                       isLast: true,
                     ),
                   ],

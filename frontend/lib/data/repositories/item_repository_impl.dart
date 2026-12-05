@@ -18,6 +18,14 @@ class ItemRepositoryImpl implements ItemRepository {
     String? category,
     String? condition,
     bool? available,
+    double? minPrice,
+    double? maxPrice,
+    String? pickupZone,
+    bool? examEssential,
+    bool? featured,
+    String? availableFrom,
+    String? availableTo,
+    String? sort,
     int page = 1,
     int limit = 10,
   }) async {
@@ -28,6 +36,14 @@ class ItemRepositoryImpl implements ItemRepository {
         'category': category,
         'condition': condition,
         'available': available,
+        if (minPrice != null) 'min_price': minPrice,
+        if (maxPrice != null) 'max_price': maxPrice,
+        if (pickupZone != null) 'pickup_zone': pickupZone,
+        if (examEssential != null) 'exam_essential': examEssential,
+        if (featured != null) 'featured': featured,
+        if (availableFrom != null) 'available_from': availableFrom,
+        if (availableTo != null) 'available_to': availableTo,
+        if (sort != null) 'sort': sort,
         'page': page,
         'limit': limit,
       },
@@ -64,6 +80,9 @@ class ItemRepositoryImpl implements ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) async {
     final json = await _apiClient.multipart(
       'POST',
@@ -80,6 +99,9 @@ class ItemRepositoryImpl implements ItemRepository {
         perDayCharge: perDayCharge,
         insuranceAmount: insuranceAmount,
         insuranceType: insuranceType,
+        minBorrowerRating: minBorrowerRating,
+        pickupZone: pickupZone,
+        isExamEssential: isExamEssential,
       ),
       fileField: 'image',
       filePath: imagePath,
@@ -103,6 +125,9 @@ class ItemRepositoryImpl implements ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) async {
     final fields = _fields(
       title,
@@ -116,6 +141,9 @@ class ItemRepositoryImpl implements ItemRepository {
       perDayCharge: perDayCharge,
       insuranceAmount: insuranceAmount,
       insuranceType: insuranceType,
+      minBorrowerRating: minBorrowerRating,
+      pickupZone: pickupZone,
+      isExamEssential: isExamEssential,
     );
     if (isAvailable != null) fields['is_available'] = '$isAvailable';
     final json = await _apiClient.multipart(
@@ -145,6 +173,9 @@ class ItemRepositoryImpl implements ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) {
     return {
       'title': title.trim(),
@@ -161,6 +192,10 @@ class ItemRepositoryImpl implements ItemRepository {
       'insurance_type': insuranceType.trim().isEmpty
           ? 'per_loan'
           : insuranceType.trim(),
+      'min_borrower_rating': _price(minBorrowerRating),
+      if (pickupZone != null && pickupZone.trim().isNotEmpty)
+        'pickup_zone': pickupZone.trim(),
+      'is_exam_essential': '$isExamEssential',
     };
   }
 

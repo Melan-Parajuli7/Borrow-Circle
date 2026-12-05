@@ -25,10 +25,12 @@ import 'package:borrowcircle/data/repositories/notification_repository_impl.dart
 import 'package:borrowcircle/data/repositories/password_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/request_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/review_repository_impl.dart';
+import 'package:borrowcircle/data/services/community_service.dart';
 import 'package:borrowcircle/core/network/api_client.dart';
 import 'package:borrowcircle/presentation/viewmodels/account_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/calendar_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/community_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/favorites_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/fingerprint_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/group_viewmodel.dart';
@@ -75,6 +77,9 @@ void main() {
           ),
           ChangeNotifierProvider(
             create: (_) => LoanViewModel(LoanRepositoryImpl(apiClient)),
+          ),
+          ChangeNotifierProvider(
+            create: (_) => CommunityViewModel(CommunityService(apiClient)),
           ),
           ChangeNotifierProvider(
             create: (_) => ReviewViewModel(ReviewRepositoryImpl(apiClient)),

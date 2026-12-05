@@ -17,8 +17,26 @@ class UserModel {
   /// Avatar file name (stored on backend), if any.
   final String? avatar;
 
+  /// Uploaded student ID card URL, if any.
+  final String? studentIdUrl;
+
+  /// Verification status: `unverified`, `pending`, `verified`, `rejected`.
+  final String studentIdStatus;
+
+  /// Accumulated late-return strikes (auto-restricted at 3).
+  final int overdueStrikes;
+
+  /// Whether the account is restricted from new borrows/listings.
+  final bool isBanned;
+
+  /// Optional reason shown if [isBanned] is true.
+  final String? banReason;
+
   /// Timestamp when the user account was created.
   final DateTime? createdAt;
+
+  /// Whether the student's ID card has been verified.
+  bool get isStudentVerified => studentIdStatus == 'verified';
 
   /// Creates a [UserModel] with the given properties.
   const UserModel({
@@ -27,6 +45,11 @@ class UserModel {
     required this.email,
     this.role = 'user',
     this.avatar,
+    this.studentIdUrl,
+    this.studentIdStatus = 'unverified',
+    this.overdueStrikes = 0,
+    this.isBanned = false,
+    this.banReason,
     this.createdAt,
   });
 
@@ -39,6 +62,11 @@ class UserModel {
     email: j['email'] as String? ?? '',
     role: j['role'] as String? ?? 'user',
     avatar: j['avatar'] as String?,
+    studentIdUrl: j['student_id_url'] as String?,
+    studentIdStatus: j['student_id_status'] as String? ?? 'unverified',
+    overdueStrikes: (j['overdue_strikes'] as num?)?.toInt() ?? 0,
+    isBanned: j['is_banned'] == true || j['is_banned'] == 1,
+    banReason: j['ban_reason'] as String?,
     createdAt: DateTime.tryParse('${j['created_at']}'),
   );
 
@@ -49,6 +77,11 @@ class UserModel {
     'email': email,
     'role': role,
     'avatar': avatar,
+    'student_id_url': studentIdUrl,
+    'student_id_status': studentIdStatus,
+    'overdue_strikes': overdueStrikes,
+    'is_banned': isBanned,
+    'ban_reason': banReason,
     'created_at': createdAt?.toIso8601String(),
   };
 
@@ -71,6 +104,11 @@ class UserModel {
     String? email,
     String? role,
     String? avatar,
+    String? studentIdUrl,
+    String? studentIdStatus,
+    int? overdueStrikes,
+    bool? isBanned,
+    String? banReason,
     DateTime? createdAt,
   }) => UserModel(
     id: id ?? this.id,
@@ -78,6 +116,11 @@ class UserModel {
     email: email ?? this.email,
     role: role ?? this.role,
     avatar: avatar ?? this.avatar,
+    studentIdUrl: studentIdUrl ?? this.studentIdUrl,
+    studentIdStatus: studentIdStatus ?? this.studentIdStatus,
+    overdueStrikes: overdueStrikes ?? this.overdueStrikes,
+    isBanned: isBanned ?? this.isBanned,
+    banReason: banReason ?? this.banReason,
     createdAt: createdAt ?? this.createdAt,
   );
 }

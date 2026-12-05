@@ -16,6 +16,10 @@ const LOAN_STATUSES = ["active", "overdue", "returned"];
 const LOAN_STAGES = ["awaiting_handover", "on_loan", "overdue", "returned"];
 const PAYMENT_METHODS = ["wallet", "card", "bank"];
 const CHAT_STAGES = ["awaiting_handover", "on_loan", "overdue"];
+const STUDENT_ID_STATUSES = ["unverified", "pending", "verified", "rejected"];
+const DISPUTE_REASONS = ["item_damaged", "not_returned", "missing_parts", "other"];
+const DISPUTE_RESOLUTIONS = ["refund_deposit", "forfeit_deposit", "partial_refund", "dismissed"];
+const ITEM_SORTS = ["newest", "most_borrowed", "price_asc", "price_desc"];
 
 const DEPOSIT_RATE = 0.2;
 const INSURANCE_RATE = 0.05;
@@ -286,10 +290,15 @@ function normalizeItem(row) {
     is_group_item: Boolean(row.is_group_item),
     is_available: Boolean(row.is_available),
     is_on_loan: Boolean(row.is_on_loan),
+    owner_verified: Boolean(row.owner_verified),
+    is_exam_essential: Boolean(row.is_exam_essential),
+    is_featured: Boolean(row.is_featured),
     item_value: Number(row.item_value ?? 0),
     deposit_amount: Number(row.deposit_amount ?? 0),
     per_day_charge: Number(row.per_day_charge ?? 0),
     insurance_amount: Number(row.insurance_amount ?? 0),
+    min_borrower_rating: Number(row.min_borrower_rating ?? 0),
+    borrow_count: Number(row.borrow_count ?? 0),
   };
 }
 
@@ -315,10 +324,13 @@ function normalizeLoan(row) {
     per_day_charge: Number(row.per_day_charge ?? 0),
     rental_days: Number(row.rental_days ?? 0),
     rental_total: Number(row.rental_total ?? 0),
+    late_days: Number(row.late_days ?? 0),
+    late_fee: Number(row.late_fee ?? 0),
     deposit_paid: Boolean(row.deposit_paid),
     insurance_paid: Boolean(row.insurance_paid),
     rental_paid: Boolean(row.rental_paid),
     deposit_refunded: Boolean(row.deposit_refunded),
+    deposit_forfeited: Boolean(row.deposit_forfeited),
   };
 }
 
@@ -427,7 +439,10 @@ async function storeUploadedImage(env, file, folder) {
     .bind(id, folder, mimeType, data)
     .run();
 
-  return folder === "items_images" ? `/uploads/items_images/${id}` : id;
+  if (folder === "items_images") return `/uploads/items_images/${id}`;
+  if (folder === "student_ids") return `/uploads/student_ids/${id}`;
+  if (folder === "loan_evidence") return `/uploads/loan_evidence/${id}`;
+  return id;
 }
 
 // ---- pricing helpers ----
@@ -556,12 +571,76 @@ async function requireAuth(request, env) {
   }
 
   const user = await env.DB.prepare(
-    "SELECT id, full_name, email, role, avatar, created_at, updated_at FROM users WHERE id = ?",
+    `SELECT id, full_name, email, role, avatar,
+            student_id_url, COALESCE(student_id_status, 'unverified') AS student_id_status,
+            COALESCE(overdue_strikes, 0) AS overdue_strikes,
+            COALESCE(is_banned, 0) AS is_banned, ban_reason,
+            created_at, updated_at
+       FROM users WHERE id = ?`,
   )
     .bind(verified.payload.id)
     .first();
   if (!user) throw new HttpError("Not authenticated", 401);
-  return user;
+  return { ...user, is_banned: Boolean(user.is_banned) };
+}
+
+function requireNotBanned(user) {
+  if (user?.is_banned) {
+    throw new HttpError(
+      user.ban_reason ? `Account restricted: ${user.ban_reason}` : "Account restricted due to repeated overdue/safety violations",
+      403,
+    );
+  }
+}
+
+async function computeTrustProfile(env, userId) {
+  const userRow = await env.DB.prepare(
+    `SELECT id, full_name, email, avatar,
+            COALESCE(student_id_status, 'unverified') AS student_id_status,
+            COALESCE(overdue_strikes, 0) AS overdue_strikes,
+            COALESCE(is_banned, 0) AS is_banned
+       FROM users WHERE id = ?`,
+  )
+    .bind(userId)
+    .first();
+  if (!userRow) return null;
+  const rev = await env.DB.prepare(
+    "SELECT COUNT(*) AS review_count, COALESCE(ROUND(AVG(rating), 2), 0) AS avg_rating FROM reviews WHERE reviewee_id = ?",
+  )
+    .bind(userId)
+    .first();
+  const loanStats = await env.DB.prepare(
+    `SELECT COUNT(*) AS completed_loans,
+            SUM(CASE WHEN COALESCE(late_days, 0) = 0 AND status = 'returned' THEN 1 ELSE 0 END) AS on_time_returns
+       FROM loans
+      WHERE borrower_id = ? AND returned_at IS NOT NULL`,
+  )
+    .bind(userId)
+    .first();
+  const completed = Number(loanStats?.completed_loans ?? 0);
+  const onTime = Number(loanStats?.on_time_returns ?? 0);
+  const onTimeRate = completed > 0 ? Math.round((onTime / completed) * 100) : 100;
+  const avgRating = Number(rev?.avg_rating ?? 0);
+  const reviewCount = Number(rev?.review_count ?? 0);
+  const verifiedBonus = userRow.student_id_status === "verified" ? 15 : 5;
+  const ratingScore = reviewCount > 0 ? (avgRating / 5) * 45 : 32;
+  const returnScore = (onTimeRate / 100) * 40;
+  const strikePenalty = Number(userRow.overdue_strikes ?? 0) * 15;
+  const trustScore = Math.max(0, Math.min(100, Math.round(verifiedBonus + ratingScore + returnScore - strikePenalty)));
+  return {
+    user_id: userRow.id,
+    full_name: userRow.full_name,
+    student_id_status: userRow.student_id_status,
+    verified_email: Boolean(userRow.email),
+    overdue_strikes: Number(userRow.overdue_strikes ?? 0),
+    is_banned: Boolean(userRow.is_banned),
+    completed_loans: completed,
+    on_time_returns: onTime,
+    on_time_rate: onTimeRate,
+    avg_rating: avgRating,
+    review_count: reviewCount,
+    trust_score: trustScore,
+  };
 }
 
 function requireAdmin(user) {
@@ -579,6 +658,13 @@ const ITEM_SELECT = `
   COALESCE(i.per_day_charge, 0) AS per_day_charge,
   COALESCE(i.insurance_amount, 0) AS insurance_amount,
   i.insurance_type,
+  COALESCE(i.min_borrower_rating, 0) AS min_borrower_rating,
+  i.pickup_zone,
+  COALESCE(i.is_exam_essential, 0) AS is_exam_essential,
+  COALESCE(i.is_featured, 0) AS is_featured,
+  i.sponsor_label,
+  (SELECT COUNT(*) FROM loans l2 WHERE l2.item_id = i.id) AS borrow_count,
+  CASE WHEN COALESCE(u.student_id_status, 'unverified') = 'verified' THEN 1 ELSE 0 END AS owner_verified,
   EXISTS (
     SELECT 1 FROM loans l
     WHERE l.item_id = i.id AND l.handed_over_at IS NOT NULL AND l.returned_at IS NULL
@@ -658,6 +744,10 @@ const LOAN_SELECT = `
   l.deposit_paid_at, l.insurance_paid_at, l.deposit_refunded_at,
   l.deposit_method, l.insurance_method,
   l.deposit_reference, l.insurance_reference, l.refund_reference,
+  l.handover_photo_url, l.return_photo_url,
+  COALESCE(l.late_days, 0) AS late_days,
+  COALESCE(l.late_fee, 0) AS late_fee,
+  COALESCE(l.deposit_forfeited, 0) AS deposit_forfeited,
   COALESCE(i.item_value, 0) AS item_value,
   CASE
     WHEN l.returned_at IS NOT NULL THEN 'returned'
@@ -679,8 +769,27 @@ const LOAN_FROM = `
 
 async function markOverdueLoans(env) {
   await env.DB.prepare(
-    `UPDATE loans SET status = 'overdue', updated_at = datetime('now')
-      WHERE status = 'active' AND handed_over_at IS NOT NULL AND end_date < date('now')`,
+    `UPDATE loans
+        SET status = 'overdue',
+            late_days = MAX(1, CAST(julianday(date('now')) - julianday(substr(end_date, 1, 10)) AS INTEGER)),
+            late_fee = ROUND(
+              MAX(1, CAST(julianday(date('now')) - julianday(substr(end_date, 1, 10)) AS INTEGER)) *
+              CASE
+                WHEN COALESCE(per_day_charge, 0) > 0 THEN per_day_charge
+                ELSE MAX(10, ROUND(COALESCE(deposit_amount, 0) * 0.25, 2))
+              END,
+              2
+            ),
+            deposit_forfeited = CASE
+              WHEN MAX(1, CAST(julianday(date('now')) - julianday(substr(end_date, 1, 10)) AS INTEGER)) >= 3
+                   AND deposit_paid = 1 AND deposit_refunded = 0 THEN 1
+              ELSE COALESCE(deposit_forfeited, 0)
+            END,
+            updated_at = datetime('now')
+      WHERE status IN ('active', 'overdue')
+        AND handed_over_at IS NOT NULL
+        AND returned_at IS NULL
+        AND substr(end_date, 1, 10) < date('now')`,
   ).run();
 }
 
@@ -890,7 +999,7 @@ export default {
         return jsonResponse({ ok: true, status: "ok", timestamp: new Date().toISOString() }, 200, cors);
       }
 
-      const mediaMatch = path.match(/^\/(?:api\/)?uploads\/(items_images|profile_pics)\/([^/]+)$/);
+      const mediaMatch = path.match(/^\/(?:api\/)?uploads\/(items_images|profile_pics|student_ids|loan_evidence)\/([^/]+)$/);
       if (mediaMatch && method === "GET") {
         const [, folder, fileId] = mediaMatch;
         const file = await env.DB.prepare(
@@ -1066,7 +1175,7 @@ export default {
         const updated = await env.DB.prepare(
           `UPDATE users SET full_name = ?, avatar = ?, updated_at = datetime('now')
             WHERE id = ?
-            RETURNING id, full_name, email, role, avatar, created_at, updated_at`,
+            RETURNING id, full_name, email, role, avatar, student_id_url, student_id_status, overdue_strikes, is_banned, ban_reason, created_at, updated_at`,
         )
           .bind(fullName, avatar, user.id)
           .first();
@@ -1097,6 +1206,84 @@ export default {
           cors,
           clearCookieHeaders(url),
         );
+      }
+
+      if (path === "/api/users/me/student-id" && method === "POST") {
+        const user = await requireAuth(request, env);
+        const body = await readBody(request);
+        const uploaded = await storeUploadedImage(env, body._files?.student_id || body._files?.image, "student_ids");
+        const idUrl = uploaded || clean(body.student_id_url) || null;
+        if (!idUrl) throw new HttpError("Student ID image is required", 400);
+        const updated = await env.DB.prepare(
+          `UPDATE users SET student_id_url = ?, student_id_status = 'pending', updated_at = datetime('now')
+            WHERE id = ?
+            RETURNING id, full_name, email, role, avatar, student_id_url, student_id_status, overdue_strikes, is_banned, ban_reason, created_at, updated_at`,
+        )
+          .bind(idUrl, user.id)
+          .first();
+        return jsonResponse({ success: true, user: updated }, 200, cors);
+      }
+
+      if (path === "/api/users/me/blocked" && method === "GET") {
+        const user = await requireAuth(request, env);
+        const { results } = await env.DB.prepare(
+          `SELECT bu.blocked_id AS id, u.full_name, u.avatar, bu.created_at
+             FROM blocked_users bu JOIN users u ON u.id = bu.blocked_id
+            WHERE bu.blocker_id = ? ORDER BY bu.created_at DESC`,
+        )
+          .bind(user.id)
+          .all();
+        return jsonResponse({ success: true, blocked: results }, 200, cors);
+      }
+
+      {
+        const umTrust = path.match(/^\/api\/users\/([^/]+)\/trust$/);
+        if (umTrust && method === "GET") {
+          await requireAuth(request, env);
+          const targetId = parseId(umTrust[1], "user id");
+          const trust = await computeTrustProfile(env, targetId);
+          if (!trust) throw new HttpError("User not found", 404);
+          return jsonResponse({ success: true, trust }, 200, cors);
+        }
+
+        const umReport = path.match(/^\/api\/users\/([^/]+)\/report$/);
+        if (umReport && method === "POST") {
+          const user = await requireAuth(request, env);
+          const targetId = parseId(umReport[1], "user id");
+          if (targetId === user.id) throw new HttpError("You cannot report yourself", 400);
+          const target = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
+          if (!target) throw new HttpError("User not found", 404);
+          const body = await readBody(request);
+          const reason = clean(body.reason) || "safety_concern";
+          const details = clean(body.details) || null;
+          if (reason.length > 80) throw new HttpError("Reason max 80 characters", 400);
+          const report = await env.DB.prepare(
+            "INSERT INTO user_reports (reporter_id, reported_user_id, reason, details) VALUES (?, ?, ?, ?) RETURNING *",
+          )
+            .bind(user.id, targetId, reason, details)
+            .first();
+          return jsonResponse({ success: true, report }, 201, cors);
+        }
+
+        const umBlock = path.match(/^\/api\/users\/([^/]+)\/block$/);
+        if (umBlock && (method === "POST" || method === "DELETE")) {
+          const user = await requireAuth(request, env);
+          const targetId = parseId(umBlock[1], "user id");
+          if (targetId === user.id) throw new HttpError("You cannot block yourself", 400);
+          if (method === "POST") {
+            await env.DB.prepare(
+              "INSERT OR IGNORE INTO blocked_users (blocker_id, blocked_id) VALUES (?, ?)",
+            )
+              .bind(user.id, targetId)
+              .run();
+            return jsonResponse({ success: true, blocked: true }, 200, cors);
+          } else {
+            await env.DB.prepare("DELETE FROM blocked_users WHERE blocker_id = ? AND blocked_id = ?")
+              .bind(user.id, targetId)
+              .run();
+            return jsonResponse({ success: true, blocked: false }, 200, cors);
+          }
+        }
       }
 
       // ---- Admin routes ----
@@ -1234,12 +1421,63 @@ export default {
           const user = await env.DB.prepare(
             `UPDATE users SET role = ?, updated_at = datetime('now')
               WHERE id = ?
-              RETURNING id, full_name, email, role, avatar, created_at, updated_at`,
+              RETURNING id, full_name, email, role, avatar, student_id_url, student_id_status, overdue_strikes, is_banned, ban_reason, created_at, updated_at`,
           )
             .bind(role, userId)
             .first();
           if (!user) throw new HttpError("User not found", 404);
           return jsonResponse({ success: true, user }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/users\/([^/]+)\/student-id$/);
+        if (m && method === "PATCH") {
+          const userId = parseId(m[1], "user id");
+          const body = await readBody(request);
+          const status = oneOf(String(body.status || ""), STUDENT_ID_STATUSES, "Student ID status");
+          if (!status) throw new HttpError("Status is required", 400);
+          const user = await env.DB.prepare(
+            `UPDATE users SET student_id_status = ?, updated_at = datetime('now')
+              WHERE id = ?
+              RETURNING id, full_name, email, role, avatar, student_id_url, student_id_status, overdue_strikes, is_banned, ban_reason, created_at, updated_at`,
+          )
+            .bind(status, userId)
+            .first();
+          if (!user) throw new HttpError("User not found", 404);
+          return jsonResponse({ success: true, user }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/users\/([^/]+)\/ban$/);
+        if (m && method === "PATCH") {
+          const userId = parseId(m[1], "user id");
+          if (userId === actor.id) throw new HttpError("You cannot restrict your own account", 400);
+          const body = await readBody(request);
+          const isBanned = Boolean(body.is_banned);
+          const banReason = isBanned ? clean(body.ban_reason) || "Policy violation" : null;
+          const user = await env.DB.prepare(
+            `UPDATE users SET is_banned = ?, ban_reason = ?, overdue_strikes = ?, updated_at = datetime('now')
+              WHERE id = ?
+              RETURNING id, full_name, email, role, avatar, student_id_url, student_id_status, overdue_strikes, is_banned, ban_reason, created_at, updated_at`,
+          )
+            .bind(isBanned ? 1 : 0, banReason, isBanned ? 3 : 0, userId)
+            .first();
+          if (!user) throw new HttpError("User not found", 404);
+          return jsonResponse({ success: true, user }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/items\/([^/]+)\/featured$/);
+        if (m && method === "PATCH") {
+          const itemId = parseId(m[1], "item id");
+          const body = await readBody(request);
+          const isFeatured = Boolean(body.is_featured);
+          const sponsorLabel = isFeatured ? clean(body.sponsor_label) || "Featured" : null;
+          await env.DB.prepare(
+            "UPDATE items SET is_featured = ?, sponsor_label = ?, updated_at = datetime('now') WHERE id = ?",
+          )
+            .bind(isFeatured ? 1 : 0, sponsorLabel, itemId)
+            .run();
+          const item = await findItemById(env, itemId);
+          if (!item) throw new HttpError("Item not found", 404);
+          return jsonResponse({ success: true, item }, 200, cors);
         }
 
         if (path === "/api/admin/items" && method === "GET") {
@@ -1618,6 +1856,77 @@ export default {
             return jsonResponse({ success: true, message: normalizeMessage(message) }, 201, cors);
           }
         }
+
+        if (path === "/api/admin/disputes" && method === "GET") {
+          const p = pageParams(url, 20);
+          const status = clean(url.searchParams.get("status"));
+          const where = status ? "WHERE d.status = ?" : "";
+          const params = status ? [status] : [];
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM disputes d ${where}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT d.*, l.item_id, l.deposit_amount, l.handover_photo_url, l.return_photo_url,
+                    i.title AS item_title, rep.full_name AS reporter_name
+               FROM disputes d
+               JOIN loans l ON l.id = d.loan_id
+               JOIN items i ON i.id = l.item_id
+               JOIN users rep ON rep.id = d.reporter_id
+              ${where}
+              ORDER BY d.created_at DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse({ success: true, ...paginated("disputes", results, countRow.total, p) }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/admin\/disputes\/([^/]+)$/);
+        if (m && method === "PATCH") {
+          const disputeId = parseId(m[1], "dispute id");
+          const existing = await env.DB.prepare("SELECT * FROM disputes WHERE id = ?").bind(disputeId).first();
+          if (!existing) throw new HttpError("Dispute not found", 404);
+          const body = await readBody(request);
+          const resolution = oneOf(String(body.resolution || ""), DISPUTE_RESOLUTIONS, "Resolution");
+          const adminNotes = clean(body.admin_notes) || null;
+          if (!resolution) throw new HttpError("Resolution is required", 400);
+          const stmts = [
+            env.DB.prepare(
+              `UPDATE disputes SET status = 'resolved', resolution = ?, admin_notes = ?, resolved_by = ?, updated_at = datetime('now')
+                WHERE id = ?`,
+            ).bind(resolution, adminNotes, actor.id, disputeId),
+          ];
+          if (resolution === "forfeit_deposit") {
+            stmts.push(
+              env.DB.prepare("UPDATE loans SET deposit_forfeited = 1, deposit_refunded = 0, updated_at = datetime('now') WHERE id = ?")
+                .bind(existing.loan_id),
+            );
+          } else if (resolution === "refund_deposit") {
+            const ref = `BCREF-DSP-${existing.loan_id}-${Date.now().toString(36).toUpperCase()}`;
+            stmts.push(
+              env.DB.prepare(
+                "UPDATE loans SET deposit_forfeited = 0, deposit_refunded = 1, deposit_refunded_at = datetime('now'), refund_reference = ?, updated_at = datetime('now') WHERE id = ?",
+              ).bind(ref, existing.loan_id),
+            );
+          }
+          await env.DB.batch(stmts);
+          const updated = await env.DB.prepare("SELECT * FROM disputes WHERE id = ?").bind(disputeId).first();
+          return jsonResponse({ success: true, dispute: updated }, 200, cors);
+        }
+
+        if (path === "/api/admin/reports" && method === "GET") {
+          const p = pageParams(url, 20);
+          const countRow = await env.DB.prepare("SELECT COUNT(*) AS total FROM user_reports").first();
+          const { results } = await env.DB.prepare(
+            `SELECT ur.*, rep.full_name AS reporter_name, tgt.full_name AS reported_user_name
+               FROM user_reports ur
+               JOIN users rep ON rep.id = ur.reporter_id
+               JOIN users tgt ON tgt.id = ur.reported_user_id
+              ORDER BY ur.created_at DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(p.limit, p.offset)
+            .all();
+          return jsonResponse({ success: true, ...paginated("reports", results, countRow.total, p) }, 200, cors);
+        }
       }
 
       // ---- Items routes ----
@@ -1630,6 +1939,14 @@ export default {
           const category = clean(url.searchParams.get("category"));
           const condition = clean(url.searchParams.get("condition"));
           const available = toBoolParam(url.searchParams.get("available"));
+          const minPrice = url.searchParams.get("min_price") !== null && url.searchParams.get("min_price") !== "" ? Number(url.searchParams.get("min_price")) : undefined;
+          const maxPrice = url.searchParams.get("max_price") !== null && url.searchParams.get("max_price") !== "" ? Number(url.searchParams.get("max_price")) : undefined;
+          const pickupZone = clean(url.searchParams.get("pickup_zone"));
+          const examEssential = toBoolParam(url.searchParams.get("exam_essential"));
+          const featured = toBoolParam(url.searchParams.get("featured"));
+          const availFrom = clean(url.searchParams.get("available_from"));
+          const availTo = clean(url.searchParams.get("available_to"));
+          const sort = oneOf(clean(url.searchParams.get("sort")), ITEM_SORTS, "Sort") || "newest";
           const ownerId =
             path === "/api/items/my"
               ? user.id
@@ -1639,6 +1956,10 @@ export default {
 
           const where = ["1 = 1"];
           const params = [];
+          if (path === "/api/items") {
+            where.push("i.owner_id NOT IN (SELECT blocked_id FROM blocked_users WHERE blocker_id = ?)");
+            params.push(user.id);
+          }
           if (search) {
             where.push("(LOWER(i.title) LIKE LOWER(?) OR LOWER(COALESCE(i.description, '')) LIKE LOWER(?))");
             params.push(`%${search}%`, `%${search}%`);
@@ -1655,10 +1976,50 @@ export default {
             where.push("i.is_available = ?");
             params.push(available ? 1 : 0);
           }
+          if (minPrice !== undefined && !Number.isNaN(minPrice)) {
+            where.push("COALESCE(i.per_day_charge, 0) >= ?");
+            params.push(minPrice);
+          }
+          if (maxPrice !== undefined && !Number.isNaN(maxPrice)) {
+            where.push("COALESCE(i.per_day_charge, 0) <= ?");
+            params.push(maxPrice);
+          }
+          if (pickupZone) {
+            where.push("LOWER(COALESCE(i.pickup_zone, '')) = LOWER(?)");
+            params.push(pickupZone);
+          }
+          if (examEssential !== undefined) {
+            where.push("COALESCE(i.is_exam_essential, 0) = ?");
+            params.push(examEssential ? 1 : 0);
+          }
+          if (featured !== undefined) {
+            where.push("COALESCE(i.is_featured, 0) = ?");
+            params.push(featured ? 1 : 0);
+          }
+          if (availFrom && availTo && isValidDate(availFrom) && isValidDate(availTo)) {
+            where.push(
+              `NOT EXISTS (
+                SELECT 1 FROM loans l WHERE l.item_id = i.id AND l.returned_at IS NULL
+                  AND substr(l.start_date, 1, 10) <= ? AND substr(l.end_date, 1, 10) >= ?
+              ) AND NOT EXISTS (
+                SELECT 1 FROM borrow_requests br WHERE br.item_id = i.id AND br.status = 'approved'
+                  AND substr(br.start_date, 1, 10) <= ? AND substr(br.end_date, 1, 10) >= ?
+              )`,
+            );
+            params.push(availTo, availFrom, availTo, availFrom);
+          }
           if (ownerId !== undefined) {
             where.push("i.owner_id = ?");
             params.push(ownerId);
           }
+          const orderSql =
+            sort === "most_borrowed"
+              ? "borrow_count DESC, i.created_at DESC, i.id DESC"
+              : sort === "price_asc"
+                ? "COALESCE(i.per_day_charge, 0) ASC, i.created_at DESC"
+                : sort === "price_desc"
+                  ? "COALESCE(i.per_day_charge, 0) DESC, i.created_at DESC"
+                  : "COALESCE(i.is_featured, 0) DESC, i.created_at DESC, i.id DESC";
           const whereSql = where.join(" AND ");
           const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM items i WHERE ${whereSql}`)
             .bind(...params)
@@ -1666,7 +2027,7 @@ export default {
           const { results } = await env.DB.prepare(
             `SELECT ${ITEM_SELECT} FROM items i JOIN users u ON u.id = i.owner_id
               WHERE ${whereSql}
-              ORDER BY i.created_at DESC, i.id DESC
+              ORDER BY ${orderSql}
               LIMIT ? OFFSET ?`,
           )
             .bind(...params, p.limit, p.offset)
@@ -1679,6 +2040,7 @@ export default {
         }
 
         if (path === "/api/items" && method === "POST") {
+          requireNotBanned(user);
           const body = await readBody(request);
           const title = clean(body.title);
           if (!title || title.length > 150) throw new HttpError("Title is required (max 150 characters)", 400);
@@ -1700,14 +2062,20 @@ export default {
           if (!INSURANCE_TYPES.includes(insuranceType)) {
             throw new HttpError(`Insurance type must be one of: ${INSURANCE_TYPES.join(", ")}`, 400);
           }
+          const minBorrowerRating = Math.min(5, Math.max(0, round2(Number(body.min_borrower_rating) || 0)));
+          const pickupZone = clean(body.pickup_zone) || null;
+          const isExamEssential = toBoolParam(body.is_exam_essential) ?? false;
+          const isFeatured = user.role === "admin" ? (toBoolParam(body.is_featured) ?? false) : false;
+          const sponsorLabel = isFeatured ? clean(body.sponsor_label) || "Featured" : null;
           const uploadedImage = await storeUploadedImage(env, body._files?.image, "items_images");
           const imageUrl = uploadedImage ?? (clean(body.image_url) || null);
 
           const inserted = await env.DB.prepare(
             `INSERT INTO items
                (title, description, image_url, category, condition, owner_id, is_group_item, group_name,
-                item_value, deposit_amount, per_day_charge, insurance_amount, insurance_type)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                item_value, deposit_amount, per_day_charge, insurance_amount, insurance_type,
+                min_borrower_rating, pickup_zone, is_exam_essential, is_featured, sponsor_label)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING id`,
           )
             .bind(
@@ -1724,6 +2092,11 @@ export default {
               perDayCharge,
               insuranceAmount,
               insuranceType,
+              minBorrowerRating,
+              pickupZone,
+              isExamEssential ? 1 : 0,
+              isFeatured ? 1 : 0,
+              sponsorLabel,
             )
             .first();
           const item = await findItemById(env, inserted.id);
@@ -1797,12 +2170,21 @@ export default {
             const uploadedImage = await storeUploadedImage(env, body._files?.image, "items_images");
             const imageUrl =
               uploadedImage ?? (body.image_url !== undefined ? clean(body.image_url) || null : existing.image_url);
+            const minBorrowerRating =
+              body.min_borrower_rating !== undefined
+                ? Math.min(5, Math.max(0, round2(Number(body.min_borrower_rating) || 0)))
+                : existing.min_borrower_rating;
+            const pickupZone = body.pickup_zone !== undefined ? clean(body.pickup_zone) || null : existing.pickup_zone;
+            const isExamEssential =
+              body.is_exam_essential !== undefined ? toBoolParam(body.is_exam_essential) : existing.is_exam_essential;
 
             await env.DB.prepare(
               `UPDATE items SET title = ?, description = ?, image_url = ?, category = ?, condition = ?,
                                 is_group_item = ?, group_name = ?, is_available = ?,
                                 item_value = ?, deposit_amount = ?, per_day_charge = ?,
-                                insurance_amount = ?, insurance_type = ?, updated_at = datetime('now')
+                                insurance_amount = ?, insurance_type = ?,
+                                min_borrower_rating = ?, pickup_zone = ?, is_exam_essential = ?,
+                                updated_at = datetime('now')
                 WHERE id = ?`,
             )
               .bind(
@@ -1819,6 +2201,9 @@ export default {
                 perDayCharge,
                 insuranceAmount,
                 insuranceType,
+                minBorrowerRating,
+                pickupZone,
+                isExamEssential ? 1 : 0,
                 itemId,
               )
               .run();
@@ -1848,6 +2233,7 @@ export default {
         const user = await requireAuth(request, env);
 
         if (path === "/api/requests" && method === "POST") {
+          requireNotBanned(user);
           const body = await readBody(request);
           const itemId = parseId(body.item_id, "item id");
           const start = String(body.start_date || "").trim();
@@ -1870,6 +2256,30 @@ export default {
           if (!item) throw new HttpError("Item not found", 404);
           if (item.owner_id === user.id) throw new HttpError("You cannot request your own item", 400);
           if (!item.is_available) throw new HttpError("This item is not available right now", 409);
+
+          const isBlocked = await env.DB.prepare(
+            "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1",
+          )
+            .bind(user.id, item.owner_id, item.owner_id, user.id)
+            .first();
+          if (isBlocked) throw new HttpError("You cannot request items from this user", 403);
+
+          const minRating = Number(item.min_borrower_rating ?? 0);
+          if (minRating > 0) {
+            const sum = await env.DB.prepare(
+              "SELECT COUNT(*) AS total, COALESCE(AVG(rating), 0) AS avg FROM reviews WHERE reviewee_id = ?",
+            )
+              .bind(user.id)
+              .first();
+            const revCount = Number(sum?.total ?? 0);
+            const avg = Number(sum?.avg ?? 0);
+            if (revCount === 0 || avg < minRating) {
+              throw new HttpError(
+                `This item requires a minimum borrower rating of ${minRating.toFixed(1)} stars (your rating: ${revCount === 0 ? "none yet" : avg.toFixed(1)})`,
+                403,
+              );
+            }
+          }
 
           const dup = await env.DB.prepare(
             "SELECT 1 FROM borrow_requests WHERE item_id = ? AND requester_id = ? AND status = 'pending' LIMIT 1",
@@ -2240,11 +2650,13 @@ export default {
             .bind(loan.item_id)
             .first();
           if (busy) throw new HttpError("This item is still out on another loan", 409);
+          const handoverPhoto = await storeUploadedImage(env, body._files?.photo || body._files?.image, "loan_evidence");
+          const photoUrl = handoverPhoto ?? clean(body.handover_photo_url) ?? loan.handover_photo_url ?? null;
 
           const res = await env.DB.prepare(
-            "UPDATE loans SET handed_over_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'active' AND handed_over_at IS NULL",
+            "UPDATE loans SET handed_over_at = datetime('now'), handover_photo_url = ?, updated_at = datetime('now') WHERE id = ? AND status = 'active' AND handed_over_at IS NULL",
           )
-            .bind(loan.id)
+            .bind(photoUrl, loan.id)
             .run();
           if (!res.meta?.changes) throw new HttpError("This loan was just changed, please refresh", 409);
           await env.DB.prepare("UPDATE items SET is_available = 0, updated_at = datetime('now') WHERE id = ?")
@@ -2256,6 +2668,40 @@ export default {
             200,
             cors,
           );
+        }
+
+        m = path.match(/^\/api\/loans\/([^/]+)\/handover-photo$/);
+        if (m && method === "POST") {
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id) {
+            throw new HttpError("Not allowed on this loan", 403);
+          }
+          const body = await readBody(request);
+          const photoUrl = await storeUploadedImage(env, body._files?.photo || body._files?.image, "loan_evidence");
+          if (!photoUrl) throw new HttpError("Photo file is required", 400);
+          await env.DB.prepare("UPDATE loans SET handover_photo_url = ?, updated_at = datetime('now') WHERE id = ?")
+            .bind(photoUrl, loan.id)
+            .run();
+          const updated = await findLoanById(env, loan.id);
+          return jsonResponse({ success: true, loan: presentLoan(updated, user), photo_url: photoUrl }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/loans\/([^/]+)\/return-photo$/);
+        if (m && method === "POST") {
+          const loan = await findLoanById(env, parseId(m[1], "loan id"));
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id) {
+            throw new HttpError("Not allowed on this loan", 403);
+          }
+          const body = await readBody(request);
+          const photoUrl = await storeUploadedImage(env, body._files?.photo || body._files?.image, "loan_evidence");
+          if (!photoUrl) throw new HttpError("Photo file is required", 400);
+          await env.DB.prepare("UPDATE loans SET return_photo_url = ?, updated_at = datetime('now') WHERE id = ?")
+            .bind(photoUrl, loan.id)
+            .run();
+          const updated = await findLoanById(env, loan.id);
+          return jsonResponse({ success: true, loan: presentLoan(updated, user), photo_url: photoUrl }, 200, cors);
         }
 
         m = path.match(/^\/api\/loans\/([^/]+)\/return$/);
@@ -2270,11 +2716,18 @@ export default {
               409,
             );
           }
+          const body = await readBody(request);
+          const uploadedReturnPhoto = await storeUploadedImage(env, body._files?.photo || body._files?.image, "loan_evidence");
+          const returnPhotoUrl = uploadedReturnPhoto ?? clean(body.return_photo_url) ?? loan.return_photo_url ?? null;
+          const lateDays = Number(loan.late_days ?? 0);
+          const lateFee = Number(loan.late_fee ?? 0);
+          const forfeited = Boolean(loan.deposit_forfeited) || (loan.deposit_amount > 0 && lateFee >= loan.deposit_amount);
+
           const refundRef = `BCREF-RET-${loan.id}-${Date.now().toString(36).toUpperCase()}`;
           const res = await env.DB.prepare(
-            "UPDATE loans SET status = 'returned', returned_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND handed_over_at IS NOT NULL AND returned_at IS NULL",
+            "UPDATE loans SET status = 'returned', returned_at = datetime('now'), return_photo_url = ?, deposit_forfeited = ?, updated_at = datetime('now') WHERE id = ? AND handed_over_at IS NOT NULL AND returned_at IS NULL",
           )
-            .bind(loan.id)
+            .bind(returnPhotoUrl, forfeited ? 1 : 0, loan.id)
             .run();
           if (!res.meta?.changes) throw new HttpError("This loan was just changed, please refresh", 409);
 
@@ -2283,7 +2736,19 @@ export default {
               loan.item_id,
             ),
           ];
-          if (loan.deposit_paid && !loan.deposit_refunded) {
+          if (lateDays > 0) {
+            stmts.push(
+              env.DB.prepare(
+                `UPDATE users
+                    SET overdue_strikes = COALESCE(overdue_strikes, 0) + 1,
+                        is_banned = CASE WHEN COALESCE(overdue_strikes, 0) + 1 >= 3 THEN 1 ELSE COALESCE(is_banned, 0) END,
+                        ban_reason = CASE WHEN COALESCE(overdue_strikes, 0) + 1 >= 3 THEN '3 late return strikes' ELSE ban_reason END,
+                        updated_at = datetime('now')
+                  WHERE id = ?`,
+              ).bind(loan.borrower_id),
+            );
+          }
+          if (loan.deposit_paid && !loan.deposit_refunded && !forfeited) {
             stmts.push(
               env.DB.prepare(
                 "UPDATE loans SET deposit_refunded = 1, deposit_refunded_at = datetime('now'), refund_reference = ?, updated_at = datetime('now') WHERE id = ?",
@@ -2299,6 +2764,45 @@ export default {
           );
         }
 
+        m = path.match(/^\/api\/loans\/([^/]+)\/disputes?$/);
+        if (m && method === "GET") {
+          const loanId = parseId(m[1], "loan id");
+          const loan = await findLoanById(env, loanId);
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id && user.role !== "admin") {
+            throw new HttpError("You are not allowed to view disputes for this loan", 403);
+          }
+          const { results } = await env.DB.prepare(
+            `SELECT d.*, u.full_name AS reporter_name
+               FROM disputes d JOIN users u ON u.id = d.reporter_id
+              WHERE d.loan_id = ? ORDER BY d.created_at DESC`,
+          )
+            .bind(loanId)
+            .all();
+          return jsonResponse({ success: true, disputes: results }, 200, cors);
+        }
+
+        if (m && method === "POST") {
+          const loanId = parseId(m[1], "loan id");
+          const loan = await findLoanById(env, loanId);
+          if (!loan) throw new HttpError("Loan not found", 404);
+          if (loan.borrower_id !== user.id && loan.owner_id !== user.id) {
+            throw new HttpError("Only loan participants can file a dispute", 403);
+          }
+          const body = await readBody(request);
+          const reason = oneOf(String(body.reason || "item_damaged").toLowerCase(), DISPUTE_REASONS, "Reason");
+          const description = clean(body.description) || null;
+          const uploadedPhoto = await storeUploadedImage(env, body._files?.photo || body._files?.image, "loan_evidence");
+          const evidenceUrl = uploadedPhoto ?? clean(body.evidence_photo_url) ?? null;
+          const dispute = await env.DB.prepare(
+            `INSERT INTO disputes (loan_id, reporter_id, reason, description, evidence_photo_url)
+             VALUES (?, ?, ?, ?, ?) RETURNING *`,
+          )
+            .bind(loanId, user.id, reason, description, evidenceUrl)
+            .first();
+          return jsonResponse({ success: true, dispute }, 201, cors);
+        }
+
         m = path.match(/^\/api\/loans\/([^/]+)$/);
         if (m && method === "GET") {
           await markOverdueLoans(env);
@@ -2308,6 +2812,99 @@ export default {
             throw new HttpError("You are not allowed to view this loan", 403);
           }
           return jsonResponse({ success: true, loan: presentLoan(loan, user) }, 200, cors);
+        }
+      }
+
+      // ---- Wanted Board routes ----
+      if (path.startsWith("/api/wanted")) {
+        const user = await requireAuth(request, env);
+
+        if (path === "/api/wanted" && method === "GET") {
+          const p = pageParams(url, 20);
+          const category = clean(url.searchParams.get("category"));
+          const where = ["w.status = 'open'"];
+          const params = [];
+          if (category) {
+            where.push("LOWER(COALESCE(w.category, '')) = LOWER(?)");
+            params.push(category);
+          }
+          const whereSql = where.join(" AND ");
+          const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM wanted_requests w WHERE ${whereSql}`)
+            .bind(...params)
+            .first();
+          const { results } = await env.DB.prepare(
+            `SELECT w.*, u.full_name AS requester_name, u.avatar AS requester_avatar,
+                    COALESCE(u.student_id_status, 'unverified') AS requester_student_id_status
+               FROM wanted_requests w JOIN users u ON u.id = w.requester_id
+              WHERE ${whereSql}
+              ORDER BY w.created_at DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(...params, p.limit, p.offset)
+            .all();
+          return jsonResponse(
+            {
+              success: true,
+              ...paginated(
+                "wanted",
+                results.map((r) => ({ ...r, created_at: toUtcIso(r.created_at) })),
+                countRow.total,
+                p,
+              ),
+            },
+            200,
+            cors,
+          );
+        }
+
+        if (path === "/api/wanted" && method === "POST") {
+          requireNotBanned(user);
+          const body = await readBody(request);
+          const title = clean(body.title);
+          if (!title || title.length > 160) throw new HttpError("Title is required (max 160 characters)", 400);
+          const category = clean(body.category) || null;
+          const notes = clean(body.notes) || null;
+          const neededFrom = clean(body.needed_from) || null;
+          const neededTo = clean(body.needed_to) || null;
+          const row = await env.DB.prepare(
+            `INSERT INTO wanted_requests (requester_id, title, category, notes, needed_from, needed_to)
+             VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
+          )
+            .bind(user.id, title, category, notes, neededFrom, neededTo)
+            .first();
+          return jsonResponse(
+            {
+              success: true,
+              wanted: {
+                ...row,
+                requester_name: user.full_name,
+                requester_avatar: user.avatar,
+                requester_student_id_status: user.student_id_status || "unverified",
+                created_at: toUtcIso(row.created_at),
+              },
+            },
+            201,
+            cors,
+          );
+        }
+
+        const wm = path.match(/^\/api\/wanted\/([^/]+)$/);
+        if (wm && (method === "PATCH" || method === "DELETE")) {
+          const wantedId = parseId(wm[1], "wanted id");
+          const existing = await env.DB.prepare("SELECT * FROM wanted_requests WHERE id = ?").bind(wantedId).first();
+          if (!existing) throw new HttpError("Wanted request not found", 404);
+          if (existing.requester_id !== user.id && user.role !== "admin") {
+            throw new HttpError("Not allowed", 403);
+          }
+          if (method === "DELETE") {
+            await env.DB.prepare("DELETE FROM wanted_requests WHERE id = ?").bind(wantedId).run();
+            return jsonResponse({ success: true, message: "Deleted" }, 200, cors);
+          }
+          const body = await readBody(request);
+          const nextStatus = oneOf(String(body.status || "fulfilled"), ["open", "fulfilled", "closed"], "Status");
+          const updated = await env.DB.prepare("UPDATE wanted_requests SET status = ? WHERE id = ? RETURNING *")
+            .bind(nextStatus, wantedId)
+            .first();
+          return jsonResponse({ success: true, wanted: updated }, 200, cors);
         }
       }
 
@@ -2514,6 +3111,13 @@ export default {
             .first();
           if (!participant) throw new HttpError("Participant not found", 404);
 
+          const isBlocked = await env.DB.prepare(
+            "SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1",
+          )
+            .bind(user.id, participantId, participantId, user.id)
+            .first();
+          if (isBlocked) throw new HttpError("Cannot chat with a blocked user", 403);
+
           const loanId =
             body.loan_id !== undefined && body.loan_id !== null ? parseId(body.loan_id, "loan id") : null;
           const itemId =
@@ -2578,6 +3182,54 @@ export default {
           }
           const full = await findConversationForViewer(env, conv.id, user.id);
           return jsonResponse({ success: true, conversation: full }, 201, cors);
+        }
+
+        m = path.match(/^\/api\/chats\/([^/]+)\/stream$/);
+        if (m && method === "GET") {
+          const convId = parseId(m[1], "conversation id");
+          const conv = await env.DB.prepare("SELECT * FROM conversations WHERE id = ?").bind(convId).first();
+          if (!conv) throw new HttpError("Conversation not found", 404);
+          const isMember = conv.participant1_id === user.id || conv.participant2_id === user.id;
+          if (!isMember && user.role !== "admin") throw new HttpError("Conversation not found", 404);
+
+          let lastId = Number(url.searchParams.get("after_id") || 0);
+          const sseHeaders = new Headers(cors);
+          sseHeaders.set("Content-Type", "text/event-stream; charset=utf-8");
+          sseHeaders.set("Cache-Control", "no-cache");
+          const sseEnc = new TextEncoder();
+          const stream = new ReadableStream({
+            async start(controller) {
+              try {
+                controller.enqueue(sseEnc.encode("retry: 2000\n\n"));
+                for (let tick = 0; tick < 12; tick++) {
+                  const { results } = await env.DB.prepare(
+                    `SELECT m.id, m.conversation_id, m.sender_id, m.text, m.is_read, m.created_at,
+                            u.full_name AS sender_name, u.avatar AS sender_avatar
+                       FROM messages m JOIN users u ON u.id = m.sender_id
+                      WHERE m.conversation_id = ? AND m.id > ?
+                      ORDER BY m.id ASC LIMIT 50`,
+                  )
+                    .bind(convId, lastId)
+                    .all();
+                  if (results.length > 0) {
+                    const normalized = results.map(normalizeMessage);
+                    lastId = normalized[normalized.length - 1].id;
+                    controller.enqueue(sseEnc.encode(`event: messages\ndata: ${JSON.stringify(normalized)}\n\n`));
+                  } else {
+                    controller.enqueue(sseEnc.encode(": keep-alive\n\n"));
+                  }
+                  if (tick < 11) {
+                    await new Promise((r) => setTimeout(r, 1500));
+                  }
+                }
+              } catch {
+                // client disconnected or Worker terminated cleanly
+              } finally {
+                try { controller.close(); } catch {}
+              }
+            },
+          });
+          return new Response(stream, { status: 200, headers: sseHeaders });
         }
 
         m = path.match(/^\/api\/chats\/([^/]+)\/messages$/);

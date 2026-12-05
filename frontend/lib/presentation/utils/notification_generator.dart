@@ -26,6 +26,7 @@ class NotificationGenerator {
     required List<RequestModel> received,
     required List<LoanModel> activeBorrowing,
     required List<LoanModel> activeLending,
+    int unreadMessages = 0,
   }) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -96,17 +97,45 @@ class NotificationGenerator {
       }
     }
 
-    // Near / overdue due dates on active loans.
+    // Unread chat messages reminder.
+    if (unreadMessages > 0) {
+      result.add(
+        NotificationModel(
+          id: 'chat_unread_$unreadMessages',
+          title: 'Unread messages',
+          message:
+              'You have $unreadMessages unread message${unreadMessages == 1 ? '' : 's'} in your inbox.',
+          isRead: false,
+          createdAt: now,
+        ),
+      );
+    }
+
+    // Handover waiting & due dates on active loans.
     for (final l in [...activeBorrowing, ...activeLending]) {
+      if (l.awaitingHandover) {
+        result.add(
+          NotificationModel(
+            id: 'loan_${l.id}_handover_due',
+            title: 'Handover pending',
+            message:
+                'Meet ${l.ownerName} / ${l.borrowerName} to complete QR handover for "${l.itemTitle}".',
+            isRead: false,
+            createdAt: now,
+          ),
+        );
+      }
       final due = Fmt.parseDay(l.endDate);
       if (due == null) continue;
       final days = due.difference(today).inDays;
       if (days < 0) {
+        final feeNote = l.lateFee > 0 ? ' Late fee: ${Fmt.money(l.lateFee)}.' : '';
         result.add(
           NotificationModel(
             id: 'loan_${l.id}_overdue',
-            title: 'Overdue',
-            message: '"${l.itemTitle}" was due on ${Fmt.day(l.endDate)}.',
+            title: 'Overdue return',
+            message:
+                '"${l.itemTitle}" was due on ${Fmt.day(l.endDate)}.$feeNote',
             isRead: false,
             createdAt: now,
           ),

@@ -42,6 +42,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
   String _condition = 'good';
   bool _isGroupItem = false;
   String? _selectedGroupDropdown;
+  String? _pickupZone;
+  bool _isExamEssential = false;
+  double _minBorrowerRating = 0;
   final List<XFile> _photos = [];
   String? _existingImageUrl;
 
@@ -65,6 +68,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
     _isGroupItem = item.isGroupItem;
     _groupName.text = item.groupName ?? '';
     _selectedGroupDropdown = item.groupName;
+    _pickupZone = item.pickupZone;
+    _isExamEssential = item.isExamEssential;
+    _minBorrowerRating = item.minBorrowerRating;
     _existingImageUrl = item.imageUrl;
     // Prices come back as numbers; an empty field means 0 / not set.
     _depositAmount.text = _amountText(item.depositAmount);
@@ -130,6 +136,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
             depositAmount: _amount(_depositAmount.text),
             perDayCharge: _amount(_perDayCharge.text),
             insuranceAmount: _amount(_insuranceAmount.text),
+            minBorrowerRating: _minBorrowerRating,
+            pickupZone: _pickupZone,
+            isExamEssential: _isExamEssential,
           ) !=
           null;
     } else {
@@ -145,6 +154,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
             depositAmount: _amount(_depositAmount.text),
             perDayCharge: _amount(_perDayCharge.text),
             insuranceAmount: _amount(_insuranceAmount.text),
+            minBorrowerRating: _minBorrowerRating,
+            pickupZone: _pickupZone,
+            isExamEssential: _isExamEssential,
           ) !=
           null;
     }
@@ -546,6 +558,63 @@ class _AddItemScreenState extends State<AddItemScreen> {
                     height: 1.4,
                     color: scheme.onSurfaceVariant,
                   ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Campus pickup zone (optional)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final zone in AppStatic.pickupZones)
+                      ChoiceChip(
+                        label: Text(zone),
+                        selected: _pickupZone == zone,
+                        onSelected: (v) =>
+                            setState(() => _pickupZone = v ? zone : null),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Minimum borrower rating required',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final r in const [0.0, 3.5, 4.0, 4.5])
+                      ChoiceChip(
+                        label: Text(r == 0 ? 'Anyone' : '${r.toStringAsFixed(1)} \u2605+'),
+                        selected: _minBorrowerRating == r,
+                        onSelected: (_) =>
+                            setState(() => _minBorrowerRating = r),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Tag as Exam-Week Essential',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text('Helps students find exam tools faster'),
+                  value: _isExamEssential,
+                  onChanged: (v) => setState(() => _isExamEssential = v),
                 ),
                 const SizedBox(height: 24),
 

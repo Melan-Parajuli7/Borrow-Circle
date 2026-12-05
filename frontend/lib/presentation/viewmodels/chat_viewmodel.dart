@@ -27,17 +27,60 @@ class ChatViewModel extends BaseViewModel {
   String get partnerDisplayName => otherName.isNotEmpty ? otherName : otherUid;
 
   Timer? _refreshTimer;
+  StreamSubscription<List<MessageModel>>? _sseSub;
   bool _isRefreshing = false;
   bool _disposed = false;
 
   Future<void> load() async {
     setBusy(true);
     await refresh();
+    _startStream();
+  }
+
+  void _startStream() {
+    if (_disposed) return;
+    _sseSub?.cancel();
     _refreshTimer?.cancel();
-    _refreshTimer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => refresh(),
-    );
+    final lastId = _messages.isEmpty ? 0 : _messages.last.id;
+    try {
+      _sseSub = chatService
+          .streamMessages(conversationId, afterId: lastId)
+          .listen(
+            (incoming) {
+              if (_disposed || incoming.isEmpty) return;
+              for (final msg in incoming) {
+                if (!_messages.any((m) => m.id == msg.id)) {
+                  _messages.add(msg);
+                }
+              }
+              notifyListeners();
+              if (incoming.any((m) => !m.isRead && !m.isSentBy(currentUid))) {
+                chatService.markRead(conversationId).catchError((_) {});
+              }
+            },
+            onDone: () {
+              // Cloud Workers SSE closes cleanly after ~20s: reconnect automatically.
+              if (!_disposed) {
+                _refreshTimer = Timer(const Duration(seconds: 1), _startStream);
+              }
+            },
+            onError: (_) {
+              // Fall back cleanly to periodic polling if streaming isn't supported.
+              if (!_disposed) {
+                _refreshTimer = Timer.periodic(
+                  const Duration(seconds: 5),
+                  (_) => refresh(),
+                );
+              }
+            },
+            cancelOnError: true,
+          );
+    } catch (_) {
+      _refreshTimer = Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => refresh(),
+      );
+    }
   }
 
   Future<void> refresh() async {
@@ -87,6 +130,7 @@ class ChatViewModel extends BaseViewModel {
   @override
   void dispose() {
     _disposed = true;
+    _sseSub?.cancel();
     _refreshTimer?.cancel();
     super.dispose();
   }

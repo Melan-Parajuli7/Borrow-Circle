@@ -59,9 +59,24 @@ class AppConstants {
   static const String chatsEndpoint = '/chats';
   static const String myChatsEndpoint = '/chats/my';
   static String chatMessagesEndpoint(int id) => '/chats/$id/messages';
+  static String chatStreamEndpoint(int id) => '/chats/$id/stream';
   static String chatReadEndpoint(int id) => '/chats/$id/read';
   static String startLoanChatEndpoint(int loanId) => '/chats/loan/$loanId';
   static const String startAdminChatEndpoint = '/chats/admin';
+
+  // ---- trust, safety, disputes & growth endpoints ----
+  static const String uploadStudentIdEndpoint = '/users/me/student-id';
+  static const String blockedUsersEndpoint = '/users/me/blocked';
+  static String userTrustEndpoint(int userId) => '/users/$userId/trust';
+  static String reportUserEndpoint(int userId) => '/users/$userId/report';
+  static String blockUserEndpoint(int userId) => '/users/$userId/block';
+  static String loanHandoverPhotoEndpoint(int loanId) =>
+      '/loans/$loanId/handover-photo';
+  static String loanReturnPhotoEndpoint(int loanId) =>
+      '/loans/$loanId/return-photo';
+  static String loanDisputesEndpoint(int loanId) => '/loans/$loanId/disputes';
+  static String loanDisputeEndpoint(int loanId) => '/loans/$loanId/dispute';
+  static const String wantedEndpoint = '/wanted';
 
   /// SharedPreferences key under which the JWT access token is stored.
   static const String tokenKey = 'accessToken';

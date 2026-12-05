@@ -20,6 +20,12 @@ class AuthViewModel extends BaseViewModel {
   UserModel? _user;
   UserModel? get user => _user;
 
+  /// Updates the cached [user] directly (e.g. after uploading student ID).
+  void setUser(UserModel updated) {
+    _user = updated;
+    notifyListeners();
+  }
+
   /// Whether a valid session is currently established.
   bool get isLoggedIn => _user != null;
 

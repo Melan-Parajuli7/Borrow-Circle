@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../core/constants/app_constants.dart';
 import '../../core/network/api_client.dart';
 import '../models/conversation_model.dart';
@@ -91,5 +93,28 @@ class ChatService {
 
   Future<void> markRead(int conversationId) async {
     await _apiClient.patch(AppConstants.chatReadEndpoint(conversationId));
+  }
+
+  /// Opens a Server-Sent Events stream of incoming messages after [afterId].
+  Stream<List<MessageModel>> streamMessages(
+    int conversationId, {
+    int afterId = 0,
+  }) async* {
+    final stream = _apiClient.sseStream(
+      AppConstants.chatStreamEndpoint(conversationId),
+      query: {'after_id': afterId},
+    );
+    await for (final payload in stream) {
+      if (payload.isEmpty) continue;
+      final decoded = jsonDecode(payload);
+      if (decoded is List) {
+        yield decoded
+            .whereType<Map>()
+            .map(
+              (item) => MessageModel.fromJson(Map<String, dynamic>.from(item)),
+            )
+            .toList();
+      }
+    }
   }
 }

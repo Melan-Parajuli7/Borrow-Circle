@@ -163,6 +163,27 @@ class ItemModel {
   /// by older listings keep their original maths.
   final String insuranceType;
 
+  /// Optional minimum borrower rating (0 = open to all).
+  final double minBorrowerRating;
+
+  /// Optional campus pickup spot/zone name.
+  final String? pickupZone;
+
+  /// Whether tagged as useful during exams.
+  final bool isExamEssential;
+
+  /// Whether sponsored/featured.
+  final bool isFeatured;
+
+  /// Optional partner/sponsored label.
+  final String? sponsorLabel;
+
+  /// Total number of loans recorded for this item.
+  final int borrowCount;
+
+  /// Whether the owner's student ID has been verified.
+  final bool ownerVerified;
+
   /// Creates an [ItemModel] with the given properties.
   const ItemModel({
     required this.id,
@@ -185,6 +206,13 @@ class ItemModel {
     this.perDayCharge = 0,
     this.insuranceAmount = 0,
     this.insuranceType = 'per_loan',
+    this.minBorrowerRating = 0,
+    this.pickupZone,
+    this.isExamEssential = false,
+    this.isFeatured = false,
+    this.sponsorLabel,
+    this.borrowCount = 0,
+    this.ownerVerified = false,
   });
 
   /// Whether the lister charges nothing at all (only legacy-rate fallbacks
@@ -262,6 +290,13 @@ class ItemModel {
     perDayCharge: _num(j['per_day_charge']),
     insuranceAmount: _num(j['insurance_amount']),
     insuranceType: j['insurance_type'] as String? ?? 'per_loan',
+    minBorrowerRating: _num(j['min_borrower_rating']),
+    pickupZone: j['pickup_zone'] as String?,
+    isExamEssential: j['is_exam_essential'] == true || j['is_exam_essential'] == 1,
+    isFeatured: j['is_featured'] == true || j['is_featured'] == 1,
+    sponsorLabel: j['sponsor_label'] as String?,
+    borrowCount: (j['borrow_count'] as num?)?.toInt() ?? 0,
+    ownerVerified: j['owner_verified'] == true || j['owner_verified'] == 1,
   );
 
   /// Reads a DECIMAL column, which arrives as a float8 or a string.
@@ -290,6 +325,13 @@ class ItemModel {
     'per_day_charge': perDayCharge,
     'insurance_amount': insuranceAmount,
     'insurance_type': insuranceType,
+    'min_borrower_rating': minBorrowerRating,
+    'pickup_zone': pickupZone,
+    'is_exam_essential': isExamEssential,
+    'is_featured': isFeatured,
+    'sponsor_label': sponsorLabel,
+    'borrow_count': borrowCount,
+    'owner_verified': ownerVerified,
   };
 
   /// Returns a copy of this [ItemModel] with the given fields replaced.
@@ -316,6 +358,13 @@ class ItemModel {
     double? perDayCharge,
     double? insuranceAmount,
     String? insuranceType,
+    double? minBorrowerRating,
+    String? pickupZone,
+    bool? isExamEssential,
+    bool? isFeatured,
+    String? sponsorLabel,
+    int? borrowCount,
+    bool? ownerVerified,
   }) => ItemModel(
     id: id ?? this.id,
     title: title ?? this.title,
@@ -337,5 +386,12 @@ class ItemModel {
     perDayCharge: perDayCharge ?? this.perDayCharge,
     insuranceAmount: insuranceAmount ?? this.insuranceAmount,
     insuranceType: insuranceType ?? this.insuranceType,
+    minBorrowerRating: minBorrowerRating ?? this.minBorrowerRating,
+    pickupZone: pickupZone ?? this.pickupZone,
+    isExamEssential: isExamEssential ?? this.isExamEssential,
+    isFeatured: isFeatured ?? this.isFeatured,
+    sponsorLabel: sponsorLabel ?? this.sponsorLabel,
+    borrowCount: borrowCount ?? this.borrowCount,
+    ownerVerified: ownerVerified ?? this.ownerVerified,
   );
 }

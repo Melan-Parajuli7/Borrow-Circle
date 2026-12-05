@@ -8,8 +8,10 @@ import '../utils/format.dart';
 import '../utils/receipt_export_service.dart';
 import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/trust_dispute_widgets.dart';
 import '../../data/models/loan_model.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/community_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
 import './review_screen.dart';
 
@@ -98,6 +100,15 @@ class _ReturnItemScreenState extends State<ReturnItemScreen> {
   }
 
   Future<void> _confirm() async {
+    if (_returnPhotos.isNotEmpty) {
+      try {
+        await context.read<CommunityViewModel>().uploadReturnPhoto(
+          widget.loan.id,
+          _returnPhotos.first.path,
+        );
+      } catch (_) {}
+      if (!mounted) return;
+    }
     final loanViewModel = context.read<LoanViewModel>();
     final updated = await loanViewModel.returnLoan(widget.loan.id);
     if (!mounted) return;
@@ -349,6 +360,17 @@ class _ReturnItemScreenState extends State<ReturnItemScreen> {
                       ),
                     ),
                     const SizedBox(height: 22),
+                    if (loan.lateDays > 0 || loan.lateFee > 0 || loan.depositForfeited) ...[
+                      InfoBanner(
+                        icon: Icons.warning_amber_rounded,
+                        text: loan.depositForfeited
+                            ? 'Overdue ${loan.lateDays}d (late fee ${Fmt.money(loan.lateFee)}). Deposit forfeited per overdue policy.'
+                            : 'Overdue ${loan.lateDays}d · estimated late fee ${Fmt.money(loan.lateFee)} (3+ overdue days forfeit deposit).',
+                        bg: scheme.errorContainer,
+                        fg: scheme.onErrorContainer,
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (loan.hasCharges) ...[
                       _depositCard(loan, isOwner, busy),
                       const SizedBox(height: 22),
@@ -491,6 +513,22 @@ class _ReturnItemScreenState extends State<ReturnItemScreen> {
                         icon: Icons.info_outline,
                         text: 'Meet the owner, hand the item back and let them confirm the return. Then you can leave a review.',
                       ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => showDisputeSheet(context, loan),
+                        icon: Icon(
+                          Icons.report_problem_outlined,
+                          size: 18,
+                          color: scheme.error,
+                        ),
+                        label: Text(
+                          'Report damage / not returned',
+                          style: TextStyle(color: scheme.error),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

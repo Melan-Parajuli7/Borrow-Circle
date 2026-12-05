@@ -45,6 +45,27 @@ class AppStatic {
   static const maxPrice = 9999999.99;
 
   static const conditions = ['new', 'like_new', 'good', 'fair', 'poor'];
+  static const pickupZones = [
+    'Main Block',
+    'Library',
+    'Engineering Lab',
+    'IoT / Robotics Club',
+    'Sports Ground',
+    'Canteen Area',
+  ];
+  static const disputeReasons = [
+    'item_damaged',
+    'not_returned',
+    'missing_parts',
+    'other',
+  ];
+  static const reportReasons = [
+    'no_show',
+    'damaged_item',
+    'harassment',
+    'spam_or_fake',
+    'other',
+  ];
   static const categories = [
     'Study essentials',
     'Textbooks',

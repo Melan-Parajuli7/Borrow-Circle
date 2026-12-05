@@ -119,6 +119,21 @@ class LoanModel {
   /// When the deposit was refunded.
   final DateTime? depositRefundedAt;
 
+  /// Condition photo recorded at handover.
+  final String? handoverPhotoUrl;
+
+  /// Condition photo recorded at return.
+  final String? returnPhotoUrl;
+
+  /// Days past due date (0 when on time).
+  final int lateDays;
+
+  /// Accrued late fee calculated from overdue policy.
+  final double lateFee;
+
+  /// Whether deposit was forfeited due to overdue / damage policy.
+  final bool depositForfeited;
+
   /// Creates a [LoanModel] with the given properties.
   const LoanModel({
     required this.id,
@@ -160,6 +175,11 @@ class LoanModel {
     this.depositPaidAt,
     this.insurancePaidAt,
     this.depositRefundedAt,
+    this.handoverPhotoUrl,
+    this.returnPhotoUrl,
+    this.lateDays = 0,
+    this.lateFee = 0,
+    this.depositForfeited = false,
   });
 
   /// Creates a [LoanModel] from a JSON map as returned by the API.
@@ -210,6 +230,11 @@ class LoanModel {
     depositPaidAt: DateTime.tryParse('${j['deposit_paid_at']}'),
     insurancePaidAt: DateTime.tryParse('${j['insurance_paid_at']}'),
     depositRefundedAt: DateTime.tryParse('${j['deposit_refunded_at']}'),
+    handoverPhotoUrl: j['handover_photo_url'] as String?,
+    returnPhotoUrl: j['return_photo_url'] as String?,
+    lateDays: _toInt(j['late_days']),
+    lateFee: _toDouble(j['late_fee']),
+    depositForfeited: j['deposit_forfeited'] == true || j['deposit_forfeited'] == 1,
   );
 
   /// Converts this [LoanModel] into a JSON map.
@@ -253,6 +278,11 @@ class LoanModel {
     'deposit_paid_at': depositPaidAt?.toIso8601String(),
     'insurance_paid_at': insurancePaidAt?.toIso8601String(),
     'deposit_refunded_at': depositRefundedAt?.toIso8601String(),
+    'handover_photo_url': handoverPhotoUrl,
+    'return_photo_url': returnPhotoUrl,
+    'late_days': lateDays,
+    'late_fee': lateFee,
+    'deposit_forfeited': depositForfeited,
   };
 
   /// Money arrives from the API as a number or a numeric string.

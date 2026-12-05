@@ -128,6 +128,23 @@ class ApiClient {
     return http.Response.fromStream(await req.send());
   });
 
+  /// Opens a Server-Sent Events (SSE) stream and emits decoded `data:` payloads.
+  Stream<String> sseStream(String path, {Map<String, dynamic>? query}) async* {
+    final req = http.Request('GET', _uri(path, query));
+    req.headers.addAll(_headers(json: false));
+    req.headers['Accept'] = 'text/event-stream';
+    final res = await _client.send(req).timeout(_timeout);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw BadRequestException('Stream unavailable (${res.statusCode})', res.statusCode);
+    }
+    final lines = res.stream.transform(utf8.decoder).transform(const LineSplitter());
+    await for (final line in lines) {
+      if (line.startsWith('data:')) {
+        yield line.substring(5).trim();
+      }
+    }
+  }
+
   // ---------------- Helpers ----------------
 
   Uri _uri(String path, [Map<String, dynamic>? query]) {

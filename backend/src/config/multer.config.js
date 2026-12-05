@@ -8,6 +8,8 @@ const fs = require('fs');
 const UPLOAD_DIRS = {
     profilePics: path.join(__dirname, "../../uploads/profile_pics"),
     itemsImages: path.join(__dirname, "../../uploads/items_images"),
+    studentIds: path.join(__dirname, "../../uploads/student_ids"),
+    loanEvidence: path.join(__dirname, "../../uploads/loan_evidence"),
 };
 
 // create upload directories if they don't exist
@@ -138,12 +140,26 @@ const getFileUrl = (filename, type) => {
   return `/uploads/${folder}/${filename}`;
 };
 
+const studentIdUpload = multer({
+  storage: createStorage(UPLOAD_DIRS.studentIds),
+  fileFilter: fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+const loanEvidenceUpload = multer({
+  storage: createStorage(UPLOAD_DIRS.loanEvidence),
+  fileFilter: fileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
 // export modules
 module.exports = {
   profilePicUpload,
-  itemImageUpload, 
-    deleteOldFile,
-    getFileUrl,
-    UPLOAD_DIRS,
-    itemsImagesUpload,
+  itemImageUpload,
+  studentIdUpload,
+  loanEvidenceUpload,
+  deleteOldFile,
+  getFileUrl,
+  UPLOAD_DIRS,
+  itemsImagesUpload,
 };

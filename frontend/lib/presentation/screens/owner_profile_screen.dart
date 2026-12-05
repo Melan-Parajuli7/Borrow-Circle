@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/models/community_models.dart';
 import '../../data/models/item_model.dart';
 import '../../data/models/review_model.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/community_viewmodel.dart';
 import '../viewmodels/conversation_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
 import '../viewmodels/request_viewmodel.dart';
 import '../viewmodels/review_viewmodel.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/trust_dispute_widgets.dart';
 import './chat_page.dart';
 import './item_details_screen.dart';
 import './reviews_screen.dart';
@@ -37,6 +40,7 @@ class OwnerProfileScreen extends StatefulWidget {
 class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
   ReviewSummary _summary = const ReviewSummary();
   List<ReviewModel> _reviews = const [];
+  TrustProfile? _trust;
   bool _loading = true;
   bool _startingChat = false;
   int _tab = 0; // 0 = Reviews, 1 = Listings
@@ -49,14 +53,21 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final res = await context.read<ReviewViewModel>().getUserReviews(
+    final reviewVm = context.read<ReviewViewModel>();
+    final communityVm = context.read<CommunityViewModel?>();
+    final res = await reviewVm.getUserReviews(
       widget.ownerId,
       limit: 20,
     );
+    TrustProfile? trust;
+    if (communityVm != null) {
+      trust = await communityVm.fetchTrust(widget.ownerId);
+    }
     if (!mounted) return;
     setState(() {
       _summary = res.summary;
       _reviews = res.reviews.data;
+      _trust = trust;
       _loading = false;
     });
   }
@@ -160,9 +171,13 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
                             runSpacing: 8,
                             alignment: WrapAlignment.center,
                             children: [
-                              const PillTag(
-                                text: 'Verified student',
-                                icon: Icons.verified_outlined,
+                              PillTag(
+                                text: (_trust?.isStudentVerified ?? false)
+                                    ? 'Student ID verified'
+                                    : 'Verified student email',
+                                icon: (_trust?.isStudentVerified ?? false)
+                                    ? Icons.verified
+                                    : Icons.verified_outlined,
                               ),
                               PillTag(
                                 text: ratingText,
@@ -205,9 +220,69 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
                               label: Text('Message ${widget.ownerName}'),
                             ),
                           ],
+                          if (!isMe) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                TextButton.icon(
+                                  onPressed: () => showReportUserSheet(
+                                    context,
+                                    widget.ownerId,
+                                    widget.ownerName,
+                                  ),
+                                  icon: Icon(
+                                    Icons.flag_outlined,
+                                    size: 16,
+                                    color: scheme.error,
+                                  ),
+                                  label: Text(
+                                    'Report',
+                                    style: TextStyle(color: scheme.error),
+                                  ),
+                                ),
+                                Builder(
+                                  builder: (ctx) {
+                                    final community = ctx.watch<CommunityViewModel>();
+                                    final isBlocked = community.blockedUserIds
+                                        .contains(widget.ownerId);
+                                    return TextButton.icon(
+                                      onPressed: () async {
+                                        final ok = await community.toggleBlock(
+                                          widget.ownerId,
+                                        );
+                                        if (!ctx.mounted) return;
+                                        if (ok) {
+                                          ctx.read<ItemViewModel>().load();
+                                          showSnack(
+                                            ctx,
+                                            isBlocked
+                                                ? 'User unblocked.'
+                                                : 'User blocked. Their listings are hidden.',
+                                          );
+                                        }
+                                      },
+                                      icon: Icon(
+                                        isBlocked
+                                            ? Icons.lock_open_outlined
+                                            : Icons.block,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        isBlocked ? 'Unblock' : 'Block user',
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    TrustScoreCard(trust: _trust, loading: _loading),
                     const SizedBox(height: 16),
                     SegmentedTabs(
                       labels: [

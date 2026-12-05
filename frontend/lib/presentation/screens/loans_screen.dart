@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../utils/format.dart';
 import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/trust_dispute_widgets.dart';
 import '../../data/models/loan_model.dart';
 import '../viewmodels/auth_viewmodel.dart';
 import '../viewmodels/conversation_viewmodel.dart';
@@ -582,6 +583,19 @@ class LoanCard extends StatelessWidget {
               'Return by ${Fmt.dayWithWeekday(loan.endDate)}',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
+            if (loan.lateDays > 0 || loan.lateFee > 0) ...[
+              const SizedBox(height: 6),
+              Text(
+                loan.depositForfeited
+                    ? 'Overdue ${loan.lateDays}d · Fee ${Fmt.money(loan.lateFee)} · Deposit forfeited'
+                    : 'Overdue ${loan.lateDays}d · Accrued late fee ${Fmt.money(loan.lateFee)}',
+                style: TextStyle(
+                  color: scheme.error,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ],
           ],
           if (chargesLine != null) ...[const SizedBox(height: 12), chargesLine],
           if (loan.awaitingHandover && canMessage && action != null) ...[
@@ -599,6 +613,24 @@ class LoanCard extends StatelessWidget {
               SizedBox(width: double.infinity, child: messageButton),
             ],
             if (action != null) ...[const SizedBox(height: 14), action],
+          ],
+          if (loan.isOut) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => showDisputeSheet(context, loan),
+                icon: Icon(
+                  Icons.report_problem_outlined,
+                  size: 16,
+                  color: scheme.error,
+                ),
+                label: Text(
+                  'Report issue / dispute',
+                  style: TextStyle(color: scheme.error, fontSize: 13),
+                ),
+              ),
+            ),
           ],
         ],
       ),

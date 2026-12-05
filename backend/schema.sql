@@ -5,6 +5,11 @@ CREATE TABLE IF NOT EXISTS users (
   password TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'user',
   avatar TEXT,
+  student_id_url TEXT,
+  student_id_status TEXT NOT NULL DEFAULT 'unverified',
+  overdue_strikes INTEGER NOT NULL DEFAULT 0,
+  is_banned INTEGER NOT NULL DEFAULT 0,
+  ban_reason TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -25,6 +30,11 @@ CREATE TABLE IF NOT EXISTS items (
   per_day_charge REAL DEFAULT 0,
   insurance_amount REAL DEFAULT 0,
   insurance_type TEXT DEFAULT 'per_loan',
+  min_borrower_rating REAL NOT NULL DEFAULT 0,
+  pickup_zone TEXT,
+  is_exam_essential INTEGER NOT NULL DEFAULT 0,
+  is_featured INTEGER NOT NULL DEFAULT 0,
+  sponsor_label TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (owner_id) REFERENCES users(id)
@@ -76,6 +86,11 @@ CREATE TABLE IF NOT EXISTS loans (
   rental_paid_at TEXT,
   rental_method TEXT,
   rental_reference TEXT,
+  handover_photo_url TEXT,
+  return_photo_url TEXT,
+  late_days INTEGER NOT NULL DEFAULT 0,
+  late_fee REAL NOT NULL DEFAULT 0,
+  deposit_forfeited INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (item_id) REFERENCES items(id),
@@ -147,4 +162,57 @@ CREATE TABLE IF NOT EXISTS media_files (
   mime_type TEXT NOT NULL,
   data TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS disputes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  loan_id INTEGER NOT NULL,
+  reporter_id INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  description TEXT,
+  evidence_photo_url TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  resolution TEXT,
+  admin_notes TEXT,
+  resolved_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (loan_id) REFERENCES loans(id),
+  FOREIGN KEY (reporter_id) REFERENCES users(id),
+  FOREIGN KEY (resolved_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS user_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reporter_id INTEGER NOT NULL,
+  reported_user_id INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  details TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (reporter_id) REFERENCES users(id),
+  FOREIGN KEY (reported_user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS blocked_users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  blocker_id INTEGER NOT NULL,
+  blocked_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (blocker_id, blocked_id),
+  FOREIGN KEY (blocker_id) REFERENCES users(id),
+  FOREIGN KEY (blocked_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS wanted_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  requester_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT,
+  notes TEXT,
+  needed_from TEXT,
+  needed_to TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (requester_id) REFERENCES users(id)
 );

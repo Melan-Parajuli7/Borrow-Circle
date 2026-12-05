@@ -7,6 +7,7 @@ import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
 import '../viewmodels/account_viewmodel.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/community_viewmodel.dart';
 import '../viewmodels/favorites_viewmodel.dart';
 import '../viewmodels/fingerprint_viewmodel.dart';
 import '../viewmodels/item_viewmodel.dart';
@@ -23,6 +24,7 @@ import './loans_screen.dart';
 import './requests_screen.dart';
 import './profile_screen.dart';
 import './notifications_screen.dart';
+import './wanted_board_screen.dart';
 
 /// Main screen with bottom navigation bar (Home / Requests / Loans / Profile).
 ///
@@ -48,10 +50,15 @@ class _HomeScreenState extends State<HomeScreen> {
       final favorites = context.read<FavoritesViewModel>();
       final groups = context.read<GroupViewModel>();
       final fingerprint = context.read<FingerprintViewModel>();
+      CommunityViewModel? community;
+      try {
+        community = context.read<CommunityViewModel>();
+      } catch (_) {}
       final userId = context.read<AuthViewModel>().user?.id;
       await _loadEverything();
       if (!mounted) return;
       await account.loadPreferences();
+      await community?.loadBlocked();
       // Only the signed-in user's own inbox is loaded, so notifications never
       // cross over between accounts on the same device.
       if (userId != null) {
@@ -402,7 +409,56 @@ class _HomeTabState extends State<HomeTab> {
                       selected: tabs.indexOf(itemViewModel.typeFilter),
                       onChanged: (i) => itemViewModel.setType(tabs[i]),
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ActionChip(
+                            avatar: Icon(Icons.campaign_outlined, size: 17, color: scheme.primary),
+                            label: const Text('Wanted board'),
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const WantedBoardScreen(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilterChip(
+                            label: const Text('Most borrowed'),
+                            selected: itemViewModel.sortBy == 'most_borrowed',
+                            onSelected: (v) => itemViewModel.setSort(
+                              v ? 'most_borrowed' : 'newest',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilterChip(
+                            label: const Text('Exam essentials'),
+                            selected: itemViewModel.onlyExamEssential,
+                            onSelected: (v) =>
+                                itemViewModel.setExamEssential(v),
+                          ),
+                          const SizedBox(width: 8),
+                          ActionChip(
+                            avatar: Icon(Icons.storefront_outlined, size: 17, color: scheme.primary),
+                            label: const Text('Campus partners'),
+                            onPressed: () => _showPartnersDialog(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (itemViewModel.isOffline) ...[
+                      const SizedBox(height: 12),
+                      InfoBanner(
+                        icon: Icons.cloud_off_outlined,
+                        text:
+                            'Offline mode · showing cached listings. Pull down to refresh.',
+                        bg: scheme.tertiaryContainer,
+                        fg: scheme.onTertiaryContainer,
+                      ),
+                    ],
+                    const SizedBox(height: 18),
                     SectionHeader(
                       title: 'Ready to borrow',
                       actionText: 'See all',
@@ -480,6 +536,33 @@ class _HomeTabState extends State<HomeTab> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showPartnersDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Campus Partners & Clubs'),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '• Patan Print & Thesis Center — 15% off project binding for BorrowCircle members.\n'
+              '• Campus Electronics Repair Lab — free diagnostics for verified club items.\n'
+              '• IoT & Robotics Club Inventories — borrow kits via Group items.',
+              style: TextStyle(height: 1.45),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }

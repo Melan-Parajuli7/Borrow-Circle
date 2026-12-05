@@ -164,6 +164,14 @@ class _FakeItemRepo implements ItemRepository {
     String? category,
     String? condition,
     bool? available,
+    double? minPrice,
+    double? maxPrice,
+    String? pickupZone,
+    bool? examEssential,
+    bool? featured,
+    String? availableFrom,
+    String? availableTo,
+    String? sort,
     int page = 1,
     int limit = 10,
   }) async => Paged(
@@ -196,6 +204,9 @@ class _FakeItemRepo implements ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) async => throw UnimplementedError();
 
   @override
@@ -214,6 +225,9 @@ class _FakeItemRepo implements ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) async => throw UnimplementedError();
 
   @override

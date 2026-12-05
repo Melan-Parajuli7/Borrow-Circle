@@ -436,6 +436,10 @@ class NetImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final int targetCacheWidth = width != null && width!.isFinite
+        ? (width! * dpr).round()
+        : 600;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: url == null
@@ -445,6 +449,7 @@ class NetImage extends StatelessWidget {
               width: width,
               height: height,
               fit: fit,
+              cacheWidth: targetCacheWidth,
               errorBuilder: (_, __, ___) => _placeholder(context),
               loadingBuilder: (context, child, progress) =>
                   progress == null ? child : _placeholder(context),
@@ -854,10 +859,18 @@ class ItemCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               PillTag(
-                text: item.isGroupItem ? 'Group item' : 'Peer item',
-                icon: item.isGroupItem
-                    ? Icons.groups_outlined
-                    : Icons.person_outline,
+                text: item.isFeatured
+                    ? (item.sponsorLabel ?? 'Featured')
+                    : (item.isExamEssential
+                          ? 'Exam pick'
+                          : (item.isGroupItem ? 'Group item' : 'Peer item')),
+                icon: item.isFeatured
+                    ? Icons.star_outline
+                    : (item.isExamEssential
+                          ? Icons.school_outlined
+                          : (item.isGroupItem
+                                ? Icons.groups_outlined
+                                : Icons.person_outline)),
               ),
               const SizedBox(height: 8),
               Text(
@@ -871,15 +884,27 @@ class ItemCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 3),
-              Text(
-                '$who \u00b7 ${item.isOnLoan ? 'On loan' : (item.isAvailable ? 'Available' : 'Unavailable')}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: scheme.onSurfaceVariant),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '$who \u00b7 ${item.isOnLoan ? 'On loan' : (item.isAvailable ? 'Available' : 'Unavailable')}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                  if (item.ownerVerified) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.verified, size: 14, color: scheme.primary),
+                  ],
+                ],
               ),
               const SizedBox(height: 3),
               Text(
-                item.category ?? 'Other',
+                item.pickupZone != null && item.pickupZone!.isNotEmpty
+                    ? '${item.category ?? 'Other'} \u00b7 ${item.pickupZone}'
+                    : (item.category ?? 'Other'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),

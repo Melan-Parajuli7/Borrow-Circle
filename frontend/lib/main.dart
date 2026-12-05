@@ -10,6 +10,8 @@ import 'package:borrowcircle/data/repositories/auth_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/calendar_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/fingerprint_repository_impl.dart';
 import 'package:borrowcircle/data/services/chat_service.dart';
+import 'package:borrowcircle/data/services/community_service.dart';
+import 'package:borrowcircle/data/services/offline_cache_service.dart';
 import 'package:borrowcircle/data/repositories/group_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/item_repository_impl.dart';
 import 'package:borrowcircle/data/repositories/loan_repository_impl.dart';
@@ -21,6 +23,7 @@ import 'package:borrowcircle/data/repositories/task_repository_impl.dart';
 import 'package:borrowcircle/presentation/viewmodels/account_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/auth_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/calendar_viewmodel.dart';
+import 'package:borrowcircle/presentation/viewmodels/community_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/conversation_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/favorites_viewmodel.dart';
 import 'package:borrowcircle/presentation/viewmodels/fingerprint_viewmodel.dart';
@@ -56,6 +59,8 @@ void main() async {
   // API client handles HTTP requests and automatically attaches the session
   // cookies. Every repository receives this same instance.
   final apiClient = ApiClient(http.Client(), prefs);
+  final offlineCache = OfflineCacheService(prefs);
+  final communityService = CommunityService(apiClient);
 
   // Repository implementations backed by the Express API.
   final authRepository = AuthRepositoryImpl(apiClient, prefs);
@@ -88,11 +93,18 @@ void main() async {
         ),
 
         // API-backed repositories.
-        ChangeNotifierProvider(create: (_) => ItemViewModel(itemRepository)),
+        ChangeNotifierProvider(
+          create: (_) => ItemViewModel(itemRepository, offlineCache),
+        ),
         ChangeNotifierProvider(
           create: (_) => RequestViewModel(requestRepository),
         ),
-        ChangeNotifierProvider(create: (_) => LoanViewModel(loanRepository)),
+        ChangeNotifierProvider(
+          create: (_) => LoanViewModel(loanRepository, offlineCache),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => CommunityViewModel(communityService),
+        ),
         ChangeNotifierProvider(
           create: (_) => ReviewViewModel(reviewRepository),
         ),

@@ -250,6 +250,21 @@ class _MakeRequestScreenState extends State<MakeRequestScreen> {
                     ],
                   ),
                 ),
+                if (item.minBorrowerRating > 0) ...[
+                  const SizedBox(height: 12),
+                  InfoBanner(
+                    icon: Icons.verified_user_outlined,
+                    text:
+                        'Requires a minimum borrower rating of ${item.minBorrowerRating.toStringAsFixed(1)} \u2605.',
+                  ),
+                ],
+                if (item.pickupZone != null && item.pickupZone!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  InfoBanner(
+                    icon: Icons.place_outlined,
+                    text: 'Pickup zone: ${item.pickupZone}',
+                  ),
+                ],
                 const SizedBox(height: 20),
 
                 Text(

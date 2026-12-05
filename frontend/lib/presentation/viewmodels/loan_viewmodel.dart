@@ -2,6 +2,7 @@ import '../../core/network/app_exception.dart';
 import '../../data/models/loan_charges_model.dart';
 import '../../data/models/loan_model.dart';
 import '../../data/repositories/loan_repository.dart';
+import '../../data/services/offline_cache_service.dart';
 import 'base_viewmodel.dart';
 
 /// ViewModel for loan management (borrowing, lending, handover, return).
@@ -11,10 +12,16 @@ import 'base_viewmodel.dart';
 /// payment flow.
 class LoanViewModel extends BaseViewModel {
   /// Creates a [LoanViewModel] backed by [repository].
-  LoanViewModel(this._repository);
+  LoanViewModel(this._repository, [this._cache]);
 
   /// Repository used to perform loan operations.
   final LoanRepository _repository;
+  final OfflineCacheService? _cache;
+
+  bool _isOffline = false;
+
+  /// Whether loans are loaded from offline cache.
+  bool get isOffline => _isOffline;
 
   final List<LoanModel> _borrowing = [];
 
@@ -50,9 +57,11 @@ class LoanViewModel extends BaseViewModel {
   /// Total number of completed loans.
   int get completedCount => completedBorrowing.length + completedLending.length;
 
-  /// Loads all loans (borrowing and lending).
+  /// Loads all loans (borrowing and lending), with offline cache fallback.
   Future<void> load() async {
-    await runWithLoading(() async {
+    setBusy(true);
+    clearError();
+    try {
       final results = await Future.wait([
         _repository.getBorrowing(),
         _repository.getLending(),
@@ -63,7 +72,32 @@ class LoanViewModel extends BaseViewModel {
       _lending
         ..clear()
         ..addAll(results[1].data);
-    });
+      _isOffline = false;
+      await _cache?.saveJsonList(
+        OfflineCacheService.borrowingLoansKey,
+        _borrowing.map((e) => e.toJson()).toList(),
+      );
+      await _cache?.saveJsonList(
+        OfflineCacheService.lendingLoansKey,
+        _lending.map((e) => e.toJson()).toList(),
+      );
+      setBusy(false);
+    } catch (e) {
+      final cachedB = _cache?.readJsonList(OfflineCacheService.borrowingLoansKey) ?? const [];
+      final cachedL = _cache?.readJsonList(OfflineCacheService.lendingLoansKey) ?? const [];
+      if (cachedB.isNotEmpty || cachedL.isNotEmpty) {
+        _borrowing
+          ..clear()
+          ..addAll(cachedB.map(LoanModel.fromJson));
+        _lending
+          ..clear()
+          ..addAll(cachedL.map(LoanModel.fromJson));
+        _isOffline = true;
+        setBusy(false);
+      } else {
+        setError(AppException.friendly(e));
+      }
+    }
   }
 
   void _upsertLoan(LoanModel updated) {

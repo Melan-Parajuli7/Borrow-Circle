@@ -9,6 +9,14 @@ abstract class ItemRepository {
     String? category,
     String? condition,
     bool? available,
+    double? minPrice,
+    double? maxPrice,
+    String? pickupZone,
+    bool? examEssential,
+    bool? featured,
+    String? availableFrom,
+    String? availableTo,
+    String? sort,
     int page = 1,
     int limit = 10,
   });
@@ -36,6 +44,9 @@ abstract class ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   });
 
   /// Updates an existing item.
@@ -54,6 +65,9 @@ abstract class ItemRepository {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   });
 
   /// Deletes an item.

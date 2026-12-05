@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -9,6 +10,7 @@ import '../utils/format.dart';
 import '../../core/constants/app_static.dart';
 import '../widgets/app_widgets.dart';
 import '../viewmodels/auth_viewmodel.dart';
+import '../viewmodels/community_viewmodel.dart';
 import '../viewmodels/loan_viewmodel.dart';
 import '../viewmodels/conversation_viewmodel.dart';
 import '../../data/models/loan_model.dart';
@@ -39,6 +41,7 @@ class _HandoverScreenState extends State<HandoverScreen> {
   String? _error;
   bool _checked = false;
   bool _startingChat = false;
+  String? _handoverPhotoPath;
 
   /// Polls the loan while the borrower waits, so the code panel, the QR and
   /// the charges follow owner-side changes (e.g. a payment) without a tap.
@@ -153,6 +156,15 @@ class _HandoverScreenState extends State<HandoverScreen> {
     if (code.length != 6) {
       showSnack(context, 'Enter the 6-digit code', isError: true);
       return;
+    }
+    if (_handoverPhotoPath != null) {
+      try {
+        await context.read<CommunityViewModel>().uploadHandoverPhoto(
+          widget.loanId,
+          _handoverPhotoPath!,
+        );
+      } catch (_) {}
+      if (!mounted) return;
     }
     final loanViewModel = context.read<LoanViewModel>();
     final ok = await loanViewModel.handover(widget.loanId, code);
@@ -853,6 +865,27 @@ class _HandoverScreenState extends State<HandoverScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () async {
+                    final picked = await ImagePicker().pickImage(
+                      source: ImageSource.gallery,
+                      maxWidth: 1200,
+                      imageQuality: 80,
+                    );
+                    if (picked != null && mounted) {
+                      setState(() => _handoverPhotoPath = picked.path);
+                    }
+                  },
+            icon: const Icon(Icons.photo_camera_outlined, size: 18),
+            label: Text(
+              _handoverPhotoPath == null
+                  ? 'Add handover condition photo (optional)'
+                  : 'Handover photo attached',
             ),
           ),
           const SizedBox(height: 12),

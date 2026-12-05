@@ -1,5 +1,6 @@
 import '../../data/models/item_model.dart';
 import '../../data/repositories/item_repository.dart';
+import '../../data/services/offline_cache_service.dart';
 import 'base_viewmodel.dart';
 
 /// ViewModel for item management (feed, search, my listings, CRUD).
@@ -8,10 +9,16 @@ import 'base_viewmodel.dart';
 /// Delegates all data operations to the [ItemRepository].
 class ItemViewModel extends BaseViewModel {
   /// Creates an [ItemViewModel] backed by [repository].
-  ItemViewModel(this._repository);
+  ItemViewModel(this._repository, [this._cache]);
 
   /// Repository used to perform item CRUD and feed operations.
   final ItemRepository _repository;
+  final OfflineCacheService? _cache;
+
+  bool _isOffline = false;
+
+  /// True when showing locally cached items after a network failure.
+  bool get isOffline => _isOffline;
 
   // Feed state
   final List<ItemModel> _items = [];
@@ -47,6 +54,27 @@ class ItemViewModel extends BaseViewModel {
   /// Whether only available items are shown.
   bool get onlyAvailable => _onlyAvailable;
 
+  double? _minPrice;
+  double? get minPrice => _minPrice;
+
+  double? _maxPrice;
+  double? get maxPrice => _maxPrice;
+
+  String? _pickupZone;
+  String? get pickupZone => _pickupZone;
+
+  bool _onlyExamEssential = false;
+  bool get onlyExamEssential => _onlyExamEssential;
+
+  String? _availableFrom;
+  String? get availableFrom => _availableFrom;
+
+  String? _availableTo;
+  String? get availableTo => _availableTo;
+
+  String _sortBy = 'newest'; // 'newest' | 'most_borrowed' | 'price_asc' | 'price_desc'
+  String get sortBy => _sortBy;
+
   String _typeFilter = 'all'; // 'all' | 'peer' | 'group'
   /// Current type filter: 'all', 'peer', or 'group'.
   String get typeFilter => _typeFilter;
@@ -60,9 +88,17 @@ class ItemViewModel extends BaseViewModel {
     return _items;
   }
 
-  /// Whether any filters (category, condition, availability) are active.
+  /// Whether any filters (category, condition, availability, price, zone, dates, exam) are active.
   bool get hasActiveFilters =>
-      _category != null || _condition != null || _onlyAvailable;
+      _category != null ||
+      _condition != null ||
+      _onlyAvailable ||
+      _minPrice != null ||
+      _maxPrice != null ||
+      _pickupZone != null ||
+      _onlyExamEssential ||
+      _availableFrom != null ||
+      _availableTo != null;
 
   // My listings state
   final List<ItemModel> _myItems = [];
@@ -86,15 +122,24 @@ class ItemViewModel extends BaseViewModel {
   /// Error from the last item action, if any.
   String? get actionError => _actionError;
 
-  /// Loads the item feed (first page).
+  /// Loads the item feed (first page), falling back to offline cache on error.
   Future<void> load() async {
-    await runWithLoading(() async {
+    setBusy(true);
+    clearError();
+    try {
       _page = 1;
       final result = await _repository.getItems(
         search: _search,
         category: _category,
         condition: _condition,
         available: _onlyAvailable ? true : null,
+        minPrice: _minPrice,
+        maxPrice: _maxPrice,
+        pickupZone: _pickupZone,
+        examEssential: _onlyExamEssential ? true : null,
+        availableFrom: _availableFrom,
+        availableTo: _availableTo,
+        sort: _sortBy,
         page: 1,
         limit: 10,
       );
@@ -102,7 +147,27 @@ class ItemViewModel extends BaseViewModel {
         ..clear()
         ..addAll(result.data);
       _hasMore = result.hasMore;
-    });
+      _isOffline = false;
+      if (_search.isEmpty && !hasActiveFilters && _sortBy == 'newest') {
+        await _cache?.saveJsonList(
+          OfflineCacheService.itemsKey,
+          _items.map((e) => e.toJson()).toList(),
+        );
+      }
+      setBusy(false);
+    } catch (e) {
+      final cached = _cache?.readJsonList(OfflineCacheService.itemsKey) ?? const [];
+      if (cached.isNotEmpty) {
+        _items
+          ..clear()
+          ..addAll(cached.map(ItemModel.fromJson));
+        _hasMore = false;
+        _isOffline = true;
+        setBusy(false);
+      } else {
+        setError(e.toString());
+      }
+    }
   }
 
   /// Loads the next page of the feed.
@@ -116,6 +181,13 @@ class ItemViewModel extends BaseViewModel {
         category: _category,
         condition: _condition,
         available: _onlyAvailable ? true : null,
+        minPrice: _minPrice,
+        maxPrice: _maxPrice,
+        pickupZone: _pickupZone,
+        examEssential: _onlyExamEssential ? true : null,
+        availableFrom: _availableFrom,
+        availableTo: _availableTo,
+        sort: _sortBy,
         page: _page + 1,
         limit: 10,
       );
@@ -135,6 +207,18 @@ class ItemViewModel extends BaseViewModel {
     notifyListeners();
   }
 
+  /// Changes the sort mode and reloads.
+  Future<void> setSort(String sort) async {
+    _sortBy = sort;
+    await load();
+  }
+
+  /// Toggles exam-week essentials filter and reloads.
+  Future<void> setExamEssential(bool value) async {
+    _onlyExamEssential = value;
+    await load();
+  }
+
   /// Sets the search query and reloads.
   Future<void> setSearch(String text) async {
     _search = text.trim();
@@ -146,10 +230,22 @@ class ItemViewModel extends BaseViewModel {
     String? category,
     String? condition,
     required bool onlyAvailable,
+    double? minPrice,
+    double? maxPrice,
+    String? pickupZone,
+    bool onlyExamEssential = false,
+    String? availableFrom,
+    String? availableTo,
   }) async {
     _category = category;
     _condition = condition;
     _onlyAvailable = onlyAvailable;
+    _minPrice = minPrice;
+    _maxPrice = maxPrice;
+    _pickupZone = pickupZone;
+    _onlyExamEssential = onlyExamEssential;
+    _availableFrom = availableFrom;
+    _availableTo = availableTo;
     await load();
   }
 
@@ -180,6 +276,9 @@ class ItemViewModel extends BaseViewModel {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) async {
     return runWithLoadingValue(() async {
       return await _repository.createItem(
@@ -195,6 +294,9 @@ class ItemViewModel extends BaseViewModel {
         perDayCharge: perDayCharge,
         insuranceAmount: insuranceAmount,
         insuranceType: insuranceType,
+        minBorrowerRating: minBorrowerRating,
+        pickupZone: pickupZone,
+        isExamEssential: isExamEssential,
       );
     });
   }
@@ -217,6 +319,9 @@ class ItemViewModel extends BaseViewModel {
     double perDayCharge = 0,
     double insuranceAmount = 0,
     String insuranceType = 'per_loan',
+    double minBorrowerRating = 0,
+    String? pickupZone,
+    bool isExamEssential = false,
   }) async {
     return runWithLoadingValue(() async {
       return await _repository.updateItem(
@@ -234,6 +339,9 @@ class ItemViewModel extends BaseViewModel {
         perDayCharge: perDayCharge,
         insuranceAmount: insuranceAmount,
         insuranceType: insuranceType,
+        minBorrowerRating: minBorrowerRating,
+        pickupZone: pickupZone,
+        isExamEssential: isExamEssential,
       );
     });
   }
@@ -266,7 +374,15 @@ class ItemViewModel extends BaseViewModel {
     _category = null;
     _condition = null;
     _onlyAvailable = false;
+    _minPrice = null;
+    _maxPrice = null;
+    _pickupZone = null;
+    _onlyExamEssential = false;
+    _availableFrom = null;
+    _availableTo = null;
+    _sortBy = 'newest';
     _typeFilter = 'all';
+    _isOffline = false;
     _hasMore = false;
     _page = 1;
     _isSaving = false;

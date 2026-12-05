@@ -11,6 +11,7 @@ const loanRoutes = require("./routes/loan.routes");
 const reviewRoutes = require("./routes/review.routes");
 const chatRoutes = require("./routes/chat.routes");
 const adminRoutes = require("./routes/admin.routes");
+const wantedRoutes = require("./routes/wanted.routes");
 const errorHandler = require("./middlewares/error.middleware");
 
 const app = express();
@@ -46,6 +47,7 @@ app.use("/api/loans", loanRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/chats", chatRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/wanted", wantedRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: "Route not found" });

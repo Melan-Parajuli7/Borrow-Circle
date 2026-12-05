@@ -885,7 +885,8 @@ export default {
 
       if (path === "/api/users/refresh" && method === "POST") {
         const cookies = parseCookies(request);
-        const rawRefresh = cookies.refreshToken;
+        const body = await readBody(request);
+        const rawRefresh = cookies.refreshToken || body.refresh_token || body.refreshToken;
         if (!rawRefresh) throw new HttpError("No refresh token", 401);
 
         const refreshSecret = env.JWT_REFRESH_SECRET || DEFAULT_REFRESH_SECRET;
@@ -944,8 +945,10 @@ export default {
 
       if (path === "/api/users/logout" && method === "POST") {
         const cookies = parseCookies(request);
-        if (cookies.refreshToken) {
-          const tokenHash = await sha256Hex(cookies.refreshToken);
+        const body = await readBody(request);
+        const rawRefresh = cookies.refreshToken || body.refresh_token || body.refreshToken;
+        if (rawRefresh) {
+          const tokenHash = await sha256Hex(rawRefresh);
           await env.DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE token = ?").bind(tokenHash).run();
         }
         return jsonResponse({ success: true, ok: true, message: "Logged out" }, 200, cors, clearCookieHeaders(url));
@@ -2324,6 +2327,14 @@ export default {
             .bind(loanId)
             .all();
           return jsonResponse({ success: true, reviews: results }, 200, cors);
+        }
+
+        m = path.match(/^\/api\/reviews\/([^/]+)$/);
+        if (m && method === "GET") {
+          const reviewId = parseId(m[1], "review id");
+          const review = await findReviewById(env, reviewId);
+          if (!review) throw new HttpError("Review not found", 404);
+          return jsonResponse({ success: true, review }, 200, cors);
         }
       }
 

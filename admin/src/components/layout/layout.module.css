@@ -1,0 +1,314 @@
+/* App shell — the sidebar lives IN FLOW (sticky, never overlapping) and
+   collapses to a 72px icon rail. Below 1024px it becomes an overlay drawer. */
+.layout {
+  display: flex;
+  min-height: 100vh;
+  align-items: stretch;
+}
+
+/* ---- Sidebar (in flow) ---- */
+.sidebar {
+  width: 228px;
+  flex-shrink: 0; /* never squeeze the rail */
+  background: var(--color-sidebar-bg);
+  color: var(--color-sidebar-fg);
+  border-right: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  /* The drawer is a fixed overlay on mobile, so the status bar / notch has to
+     be pushed down with the safe-area inset or the brand sits under it. */
+  padding-top: var(--safe-top);
+  transition: width var(--transition-fast);
+  z-index: 30;
+}
+
+/* Collapsed rail */
+.sidebar-collapsed { width: 72px; }
+.sidebar-collapsed .nav-link { justify-content: center; padding: var(--spacing-sm) 0; }
+.sidebar-collapsed .nav-badge { position: absolute; top: 6px; right: 10px; }
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) 12px;
+  border-bottom: 1px solid var(--color-sidebar-border);
+  min-height: 64px;
+}
+.sidebar-collapsed .sidebar-brand { padding: var(--spacing-md) var(--spacing-sm); }
+.sidebar-logo {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-logo-bg);
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(2, 25, 23, 0.25);
+}
+.sidebar-brand-text { min-width: 0; flex: 1; }
+.sidebar-title { font-weight: 700; white-space: nowrap; }
+.sidebar-subtitle { color: var(--color-primary); font-size: 9px; font-weight: 700; letter-spacing: 0.12em; white-space: nowrap; text-transform: uppercase; }
+
+.sidebar-collapse-btn {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--color-text-grey);
+  border-radius: var(--radius-sm);
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.sidebar-collapse-btn:hover { background: var(--color-sidebar-hover); }
+.sidebar-collapsed .sidebar-collapse-btn { margin-left: 0; }
+.sidebar-collapsed .sidebar-collapse-btn svg { transform: rotate(180deg); }
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  flex: 1;
+  overflow-y: auto;
+}
+.nav-group { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+.nav-group-label {
+  padding: 8px 10px 5px;
+  color: var(--color-text-grey);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 40px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  color: var(--color-sidebar-fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  position: relative;
+  white-space: nowrap;
+}
+.nav-link:hover { background: var(--color-sidebar-hover); text-decoration: none; }
+.nav-link-active,
+.nav-link-active:hover {
+  background: var(--color-nav-active-bg);
+  color: var(--color-nav-active-fg);
+  font-weight: 700;
+}
+.nav-link-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+}
+.nav-label { overflow: hidden; text-overflow: ellipsis; }
+.nav-badge {
+  margin-left: auto;
+  background: var(--color-tertiary);
+  /* part of the rail's chrome: the same light foreground the rail itself uses,
+     so it never depends on the page brightness */
+  color: var(--color-sidebar-fg);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  padding: 1px 8px;
+  font-weight: 700;
+}
+.nav-link-active .nav-badge { background: var(--color-tertiary); }
+
+.sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 10px 14px;
+  border-top: 1px solid var(--color-sidebar-border);
+  color: var(--color-sidebar-fg-muted);
+}
+.sidebar-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 11px;
+  color: var(--color-text-dark);
+}
+.sidebar-account-avatar {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.sidebar-account-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.sidebar-account-text span { overflow: hidden; font-size: 11px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-account-text small { color: var(--color-text-grey); font-size: 10px; }
+.sidebar-logout {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-error);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.sidebar-logout:hover { color: var(--color-error); text-decoration: underline; }
+
+/* ---- Header ---- */
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-lg);
+  /* The header is sticky on top, so the notch / status bar lives here */
+  padding-top: calc(var(--spacing-sm) + var(--safe-top));
+  background: var(--color-header-bg);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border-bottom: 1px solid var(--color-border);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.header-menu {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  cursor: pointer;
+  color: var(--color-text-dark);
+}
+.header-user { display: flex; align-items: center; gap: var(--spacing-sm); min-width: 0; }
+.header-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-btn-primary-bg);
+  color: var(--color-btn-primary-fg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+.header-user-text { min-width: 0; }
+.header-name { font-size: var(--font-size-sm); font-weight: 700; line-height: 1.2; }
+.header-role {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-grey);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Content ---- */
+.main-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* the layout is 100vh: without the inset the bottom of a long page hides
+   behind the home indicator on notched phones */
+.main-content {
+  flex: 1;
+  padding: var(--spacing-lg);
+  padding-bottom: calc(var(--spacing-lg) + var(--safe-bottom));
+}
+.content-inner { max-width: 1440px; margin: 0 auto; width: 100%; }
+
+/* Centered screen (session restore / access denied) */
+:global(.center-screen) {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-lg);
+}
+
+:global(.denied-card) {
+  max-width: 420px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-xl);
+  box-shadow: var(--shadow-md);
+}
+
+/* ---- Mobile: overlay drawer ---- */
+@media (max-width: 1023px) {
+  .sidebar {
+    position: fixed;
+    /* insets cover status bar (top), gesture bar (bottom) and, on a
+       landscape tablet, the left/right safe areas too */
+    inset: var(--safe-top) auto var(--safe-bottom) var(--safe-left);
+    width: min(260px, calc(100vw - var(--safe-left) - var(--safe-right)));
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+    /* top + bottom insets already size the drawer, so drop the in-flow height
+       (otherwise 100vh overflows past the home indicator) */
+    height: auto;
+  }
+  .sidebar-mobile-open { transform: translateX(0); }
+  /* in the drawer the rail is always expanded */
+  .sidebar-collapsed { width: min(260px, calc(100vw - var(--safe-left) - var(--safe-right))); }
+  .sidebar-collapsed .nav-link { justify-content: flex-start; padding: var(--spacing-sm) var(--spacing-md); }
+  .sidebar-collapsed .nav-label,
+  .sidebar-collapsed .sidebar-brand-text,
+  .sidebar-collapsed .sidebar-footer { display: block; }
+  .sidebar-collapsed .nav-badge { position: static; }
+  .sidebar-collapsed .sidebar-collapse-btn { margin-left: auto; }
+  .sidebar-collapsed .sidebar-collapse-btn svg { transform: none; }
+  .sidebar-collapsed .nav-group-label { display: none; }
+  .sidebar-collapsed .sidebar-account { justify-content: center; padding: 8px; }
+  .sidebar-collapsed .sidebar-logout { justify-content: center; padding: 6px; }
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 41, 39, 0.45);
+    z-index: 25;
+  }
+  .header-role { display: none; }
+  .main-content {
+    padding: var(--spacing-md);
+    padding-bottom: calc(var(--spacing-md) + var(--safe-bottom));
+  }
+}
+
+@media (min-width: 1024px) {
+  .header-menu { display: none; }
+  .header { display: none; }
+  .sidebar-backdrop { display: none; }
+  /* the rail is 100vh and in flow here, so the version label has to lift
+     itself clear of the home indicator (the mobile drawer gets that for
+     free from its bottom inset) */
+  .sidebar-footer { margin-bottom: var(--safe-bottom); }
+}

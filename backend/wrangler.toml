@@ -1,0 +1,13 @@
+name = "borrow-circle-backend"
+main = "src/worker.js"
+compatibility_date = "2024-12-01"
+account_id = "3986382c0d2f32ca9e6a29d6cc4ee592"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "borrow-circle-db"
+database_id = "7c3d05c6-503f-48c6-b15d-9e9e94d61abb"
+preview_database_id = "7c3d05c6-503f-48c6-b15d-9e9e94d61abb"
+
+[vars]
+NODE_ENV = "production"

@@ -1,0 +1,296 @@
+/* BorrowCircle design tokens — mirrors the Flutter app's palette.
+   Roles are kept stable so the dark block below only has to swap values:
+     surface  -> the page background (body)
+     background -> a raised surface (cards, inputs, modals, tables)
+     border / text-dark / text-grey -> the neutrals
+   Colours that carry white text (buttons, sidebar, chat bubble) get their own
+   tokens so they can stay dark teal while plain text goes bright teal. */
+:root {
+  /* Primary (teal) */
+  --color-primary: #0f766e;
+  --color-primary-hover: #0e6a63;
+  --color-primary-light: #e7f1f1;
+  --color-primary-light-active: #b5d5d2;
+
+  /* Secondary (green) */
+  --color-secondary: #10b981;
+  --color-secondary-light: #e7f8f2;
+
+  /* Tertiary (amber) */
+  --color-tertiary: #f59e0b;
+  --color-tertiary-light: #fef5e7;
+  --color-tertiary-dark: #b87708;
+
+  /* Neutral */
+  --color-background: #ffffff;
+  --color-surface: #ffffff;
+  --color-border: #e2eae8;
+  --color-text-dark: #052927;
+  --color-text-grey: #5f7370;
+
+  /* Status */
+  --color-error: #dc2626;
+  --color-error-light: #fdecec;
+  --color-success: #10b981;
+  --color-success-light: #e7f8f2;
+  --color-warning: #f59e0b;
+  --color-warning-light: #fef5e7;
+
+  /* Text on a coloured fill (buttons keep a high contrast pair) */
+  --color-btn-primary-bg: #0f766e;
+  --color-btn-primary-fg: #ffffff;
+  --color-danger-bg: #dc2626;
+  --color-danger-bg-hover: #b91c1c;
+
+  /* Light admin navigation */
+  --color-sidebar-bg: #ffffff;
+  --color-sidebar-fg: #153c39;
+  --color-sidebar-fg-muted: #607572;
+  --color-sidebar-border: #e2eae8;
+  --color-sidebar-hover: #f3f8f7;
+  --color-sidebar-hover-strong: #e8f1f0;
+  --color-nav-active-bg: #e7f1f1;
+  --color-nav-active-fg: #0f766e;
+  --color-header-bg: rgba(255, 255, 255, 0.82);
+  --color-logo-bg: #ffffff;
+
+  /* The centered admin login uses a calm teal palette and stays coordinated
+     with the dashboard's sidebar and buttons. */
+  --color-login-page-bg: #ffffff;
+  --color-login-bg-glow-a: transparent;
+  --color-login-bg-glow-b: transparent;
+  --color-login-card-bg: #ffffff;
+  --color-login-card-border: #dce5e3;
+  --color-login-card-shadow: rgba(15, 23, 42, 0.12);
+  --color-login-branding-bg: #f0f7f6;
+  --color-login-branding-glow: rgba(16, 185, 129, 0.18);
+  --color-login-image-border: rgba(15, 118, 110, 0.22);
+  --color-login-image-shadow: rgba(29, 60, 55, 0.2);
+  --color-login-fg: #052927;
+  --color-login-fg-muted: #5f7370;
+  --color-login-fg-subtitle: #60716e;
+  --color-login-fg-label: #173c38;
+  --color-login-fg-footer: #71817e;
+  --color-login-badge-bg: #ffffff;
+  --color-login-badge-fg: var(--color-primary);
+  --color-login-badge-dot: var(--color-secondary);
+  --color-login-badge-ring: rgba(16, 185, 129, 0.2);
+  --color-login-dot-active: var(--color-primary);
+  --color-login-dot: #c8bfae;
+  --color-login-panel-bg: #fffdf9;
+  --color-login-input-bg: #ffffff;
+  --color-login-input-border: #d6e0de;
+  --color-login-input-fg: #052927;
+  --color-login-input-placeholder: #71817e;
+  --color-login-input-focus: var(--color-primary);
+  --color-login-input-ring: rgba(15, 118, 110, 0.16);
+  --color-login-error-bg: #fdecec;
+  --color-login-error-border: #f5b5b5;
+  --color-login-error-fg: #b91c1c;
+  --color-login-submit-bg: var(--color-primary);
+  --color-login-submit-bg-hover: var(--color-primary-hover);
+  --color-login-submit-fg: #ffffff;
+  --color-login-submit-fg-hover: #ffffff;
+  --color-logo-placeholder-bg: #ffffff;
+
+  /* Safe area insets (notched phones / home indicator). They are 0 everywhere
+     else, which is why every rule below can just add them unconditionally. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Spacing */
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --spacing-xxl: 48px;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.07);
+  --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
+
+  /* Typography */
+  --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 1.875rem;
+  --font-size-4xl: 2.25rem;
+
+  /* Motion */
+  --transition-fast: 120ms ease;
+}
+
+/* ----------------------------------------------------------------------------
+   Dark appearance — follows the OS setting (prefers-color-scheme) and can also
+   be forced with data-theme="dark" on <html> for a manual switch later.
+   Values mirror the Flutter app's dark palette.
+---------------------------------------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-primary: #2dd4bf; /* text / links / badges on dark surfaces */
+    --color-primary-hover: #5eead4;
+    --color-primary-light: #0a3d39;
+    --color-primary-light-active: #1a5c56;
+
+    --color-secondary: #34d399;
+    --color-secondary-light: #064e3b;
+
+    --color-tertiary: #fbbf24;
+    --color-tertiary-light: #78350f;
+    --color-tertiary-dark: #fcd34d;
+
+    --color-background: #122420;
+    --color-surface: #0b1916;
+    --color-border: #243e38;
+    --color-text-dark: #ffffff;
+    --color-text-grey: #9cb4ae;
+
+    --color-error: #f87171;
+    --color-error-light: #7f1d1d;
+    --color-success: #34d399;
+    --color-success-light: #064e3b;
+    --color-warning: #fbbf24;
+    --color-warning-light: #78350f;
+
+    --color-btn-primary-bg: #0f766e;
+    --color-btn-primary-fg: #ffffff;
+    --color-danger-bg: #b91c1c;
+    --color-danger-bg-hover: #dc2626;
+
+    --color-header-bg: rgba(11, 25, 22, 0.85);
+    --color-sidebar-bg: #0f2622;
+    --color-sidebar-fg: #ffffff;
+    --color-sidebar-fg-muted: rgba(255, 255, 255, 0.85);
+    --color-sidebar-border: rgba(255, 255, 255, 0.15);
+    --color-sidebar-hover: rgba(255, 255, 255, 0.12);
+    --color-sidebar-hover-strong: rgba(255, 255, 255, 0.24);
+    --color-nav-active-bg: #0f766e;
+    --color-nav-active-fg: #ffffff;
+    --color-logo-bg: #122420;
+    /* the login screen flips to the dark palette */
+    --color-login-page-bg: #0b1916;
+    --color-login-bg-glow-a: #10302a;
+    --color-login-bg-glow-b: #0a2420;
+    --color-login-card-bg: #122420;
+    --color-login-card-border: #243e38;
+    --color-login-card-shadow: rgba(0, 0, 0, 0.5);
+    --color-login-branding-bg: #0f2622;
+    --color-login-branding-glow: rgba(45, 212, 191, 0.14);
+    --color-login-image-border: #243e38;
+    --color-login-image-shadow: rgba(0, 0, 0, 0.5);
+    --color-login-fg: #ffffff;
+    --color-login-fg-muted: #b8ccc7;
+    --color-login-fg-subtitle: #8fa8a2;
+    --color-login-fg-label: #c7d8d3;
+    --color-login-fg-footer: #8fa8a2;
+    --color-login-badge-bg: rgba(15, 118, 110, 0.35);
+    --color-login-badge-fg: #5eead4;
+    --color-login-badge-dot: #2dd4bf;
+    --color-login-badge-ring: rgba(45, 212, 191, 0.18);
+    --color-login-dot-active: #2dd4bf;
+    --color-login-dot: #2a4a43;
+    --color-login-panel-bg: #122420;
+    --color-login-input-bg: #0b1916;
+    --color-login-input-border: #2a4a43;
+    --color-login-input-fg: #ffffff;
+    --color-login-input-placeholder: #6f8a84;
+    --color-login-input-focus: #2dd4bf;
+    --color-login-input-ring: rgba(45, 212, 191, 0.2);
+    --color-login-error-bg: rgba(220, 38, 38, 0.16);
+    --color-login-error-border: rgba(248, 113, 113, 0.45);
+    --color-login-error-fg: #fca5a5;
+    --color-login-submit-bg: #0f766e;
+    --color-login-submit-bg-hover: #0d9488;
+    --color-login-submit-fg: #ffffff;
+    --color-login-submit-fg-hover: #ffffff;
+  }
+}
+
+/* Manual override hook (e.g. a future theme switch inside the dashboard) */
+:root[data-theme="dark"] {
+  --color-primary: #2dd4bf;
+  --color-primary-hover: #5eead4;
+  --color-primary-light: #0a3d39;
+  --color-primary-light-active: #1a5c56;
+  --color-secondary: #34d399;
+  --color-secondary-light: #064e3b;
+  --color-tertiary: #fbbf24;
+  --color-tertiary-light: #78350f;
+  --color-tertiary-dark: #fcd34d;
+  --color-background: #122420;
+  --color-surface: #0b1916;
+  --color-border: #243e38;
+  --color-text-dark: #ffffff;
+  --color-text-grey: #9cb4ae;
+  --color-error: #f87171;
+  --color-error-light: #7f1d1d;
+  --color-success: #34d399;
+  --color-success-light: #064e3b;
+  --color-warning: #fbbf24;
+  --color-warning-light: #78350f;
+  --color-btn-primary-bg: #0f766e;
+  --color-btn-primary-fg: #ffffff;
+  --color-danger-bg: #b91c1c;
+  --color-danger-bg-hover: #dc2626;
+  --color-header-bg: rgba(11, 25, 22, 0.85);
+  --color-sidebar-bg: #0f2622;
+  --color-sidebar-fg: #ffffff;
+  --color-sidebar-fg-muted: rgba(255, 255, 255, 0.85);
+  --color-sidebar-border: rgba(255, 255, 255, 0.15);
+  --color-sidebar-hover: rgba(255, 255, 255, 0.12);
+  --color-sidebar-hover-strong: rgba(255, 255, 255, 0.24);
+  --color-nav-active-bg: #0f766e;
+  --color-nav-active-fg: #ffffff;
+  --color-logo-bg: #122420;
+  --color-login-page-bg: #0b1916;
+  --color-login-bg-glow-a: #10302a;
+  --color-login-bg-glow-b: #0a2420;
+  --color-login-card-bg: #122420;
+  --color-login-card-border: #243e38;
+  --color-login-card-shadow: rgba(0, 0, 0, 0.5);
+  --color-login-branding-bg: #0f2622;
+  --color-login-branding-glow: rgba(45, 212, 191, 0.14);
+  --color-login-image-border: #243e38;
+  --color-login-image-shadow: rgba(0, 0, 0, 0.5);
+  --color-login-fg: #ffffff;
+  --color-login-fg-muted: #b8ccc7;
+  --color-login-fg-subtitle: #8fa8a2;
+  --color-login-fg-label: #c7d8d3;
+  --color-login-fg-footer: #8fa8a2;
+  --color-login-badge-bg: rgba(15, 118, 110, 0.35);
+  --color-login-badge-fg: #5eead4;
+  --color-login-badge-dot: #2dd4bf;
+  --color-login-badge-ring: rgba(45, 212, 191, 0.18);
+  --color-login-dot-active: #2dd4bf;
+  --color-login-dot: #2a4a43;
+  --color-login-panel-bg: #122420;
+  --color-login-input-bg: #0b1916;
+  --color-login-input-border: #2a4a43;
+  --color-login-input-fg: #ffffff;
+  --color-login-input-placeholder: #6f8a84;
+  --color-login-input-focus: #2dd4bf;
+  --color-login-input-ring: rgba(45, 212, 191, 0.2);
+  --color-login-error-bg: rgba(220, 38, 38, 0.16);
+  --color-login-error-border: rgba(248, 113, 113, 0.45);
+  --color-login-error-fg: #fca5a5;
+  --color-login-submit-bg: #0f766e;
+  --color-login-submit-bg-hover: #0d9488;
+  --color-login-submit-fg: #ffffff;
+  --color-login-submit-fg-hover: #ffffff;
+}

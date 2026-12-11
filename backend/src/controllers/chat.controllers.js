@@ -3,7 +3,7 @@ const ChatService = require('../services/chat.services');
 const asyncHandler = (fn) => (req , res ,next ) => 
     Promise.resolve(fn(req , res, next)).catch(next);
 
-// POST /api/chats -- start/get any conversation (loan, item or admin scope)
+// POST /api/chats -- start/get any conversation (loan, item or admin scope)   
 exports.startConversation = asyncHandler(async (req , res) => {
     const conversation = await ChatService.startConversation(req.user, req.body);
     res.status(201).json({success : true , conversation})
@@ -38,6 +38,9 @@ exports.sendMessage = asyncHandler(async (req , res) => {
     const message = await ChatService.sendMessage(req.user, req.params.id, req.body.text);
     res.status(201).json({success : true , message})
 });
+
+
+
 
 // PATCH /api/chats/:id/read -- mark the other side's messages as read
 exports.markRead = asyncHandler(async (req , res) => {

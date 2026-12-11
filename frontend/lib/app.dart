@@ -8,7 +8,7 @@ import 'presentation/viewmodels/account_viewmodel.dart';
 
 /// Root [StatelessWidget] of the BorrowCircle app.
 ///
-/// Configures [MaterialApp] with the app theme, the initial route, and the
+/// Configures [MaterialApp] with the app theme, the initial route, and the 
 /// named route table defined in [AppRoutes]. The active theme mode is driven
 /// by [AccountViewModel] so the user's appearance preference is applied
 /// app-wide.
